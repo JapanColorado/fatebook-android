@@ -46,6 +46,8 @@ class FeedViewModelTest {
         coEvery { repository.observeActive() } returns flowOf(emptyList())
         coEvery { repository.observeResolved() } returns flowOf(emptyList())
         coEvery { repository.observeReadyToResolve() } returns flowOf(emptyList())
+        every { repository.observeReadyToResolveCount() } returns flowOf(0)
+        every { repository.observeActiveCount() } returns flowOf(0)
         coEvery { repository.observeResolvingSoon(any()) } returns flowOf(emptyList())
         coEvery { repository.observeAllTags() } returns flowOf(emptyList())
         coEvery { repository.observeCommentSearchIndex() } returns flowOf(emptyMap())

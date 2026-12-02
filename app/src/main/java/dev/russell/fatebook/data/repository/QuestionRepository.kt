@@ -38,7 +38,9 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
@@ -96,21 +98,29 @@ class QuestionRepository @Inject constructor(
     fun observeActive(): Flow<List<Question>> =
         dao.observeActive().joinOptions()
 
-    fun observeReadyToResolve(): Flow<List<Question>> {
-        val todayUtcMs = LocalDate.now()
-            .atStartOfDay(ZoneOffset.UTC)
-            .toInstant()
-            .toEpochMilli()
-        return dao.observeReadyToResolve(todayUtcMs).joinOptions()
-    }
+    /**
+     * Today's date (device zone) as the UTC-midnight instant the API stores
+     * resolve-by dates as — the cut-off for "ready to resolve".
+     */
+    private fun todayUtcMs(): Long =
+        LocalDate.now().atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli()
 
-    suspend fun countReadyToResolve(): Int {
-        val todayUtcMs = LocalDate.now()
-            .atStartOfDay(ZoneOffset.UTC)
-            .toInstant()
-            .toEpochMilli()
-        return dao.countReadyToResolve(todayUtcMs)
-    }
+    fun observeReadyToResolve(): Flow<List<Question>> =
+        dao.observeReadyToResolve(todayUtcMs()).joinOptions()
+
+    /**
+     * How many questions are ready to resolve. "Today" is read when collection
+     * starts, not when this is called, so a long-lived holder (a ViewModel that
+     * outlives midnight) gets the right day each time it resubscribes.
+     */
+    fun observeReadyToResolveCount(): Flow<Int> = flow {
+        emitAll(dao.observeReadyToResolveCount(todayUtcMs()))
+    }.distinctUntilChanged()
+
+    /** How many questions are unresolved. */
+    fun observeActiveCount(): Flow<Int> = dao.observeActiveCount().distinctUntilChanged()
+
+    suspend fun countReadyToResolve(): Int = dao.countReadyToResolve(todayUtcMs())
 
     suspend fun getReadyToResolve(): List<Question> =
         observeReadyToResolve().first()

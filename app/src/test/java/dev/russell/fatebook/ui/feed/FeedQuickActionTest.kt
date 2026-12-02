@@ -45,6 +45,8 @@ class FeedQuickActionTest {
         every { repository.observeActive() } returns flowOf(listOf(q1, q2))
         every { repository.observeResolved() } returns flowOf(emptyList())
         every { repository.observeReadyToResolve() } returns flowOf(listOf(q1))
+        every { repository.observeReadyToResolveCount() } returns flowOf(1)
+        every { repository.observeActiveCount() } returns flowOf(2)
         every { repository.observeResolvingSoon(any()) } returns flowOf(emptyList())
         every { repository.observeAllTags() } returns flowOf(emptyList())
         every { repository.observeCommentSearchIndex() } returns flowOf(emptyMap())

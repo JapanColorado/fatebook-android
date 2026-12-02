@@ -164,10 +164,10 @@ class FeedViewModel @Inject constructor(
     private val _pendingQuickAction = MutableStateFlow<PendingQuickAction?>(null)
     private var quickActionJob: Job? = null
 
-    private val readyCount: Flow<Int> =
-        repository.observeReadyToResolve().map { it.size }.distinctUntilChanged()
-    private val openCount: Flow<Int> =
-        repository.observeActive().map { it.size }.distinctUntilChanged()
+    // COUNT queries: the masthead only needs two numbers, not a second and third
+    // copy of the question list mapped to domain models on every cache change.
+    private val readyCount: Flow<Int> = repository.observeReadyToResolveCount()
+    private val openCount: Flow<Int> = repository.observeActiveCount()
 
     private val isOffline: Flow<Boolean> = networkMonitor.isOnline.map { !it }
 

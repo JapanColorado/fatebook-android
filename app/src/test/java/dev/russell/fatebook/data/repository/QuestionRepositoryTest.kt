@@ -796,6 +796,27 @@ class QuestionRepositoryTest {
         assertThat(count).isEqualTo(1)
     }
 
+    @Test
+    fun `count flows follow the cache without loading the rows`() = runTest {
+        val pastDue = Instant.parse("2020-01-01T00:00:00Z").toEpochMilli()
+        val future = Instant.parse("2099-01-01T00:00:00Z").toEpochMilli()
+        dao.upsertAll(
+            listOf(
+                TestData.questionEntity(id = "due", resolved = false, resolveByEpochMs = pastDue),
+                TestData.questionEntity(id = "open", resolved = false, resolveByEpochMs = future),
+                TestData.questionEntity(id = "done", resolved = true, resolveByEpochMs = pastDue),
+            ),
+        )
+
+        assertThat(repository.observeReadyToResolveCount().first()).isEqualTo(1)
+        assertThat(repository.observeActiveCount().first()).isEqualTo(2)
+
+        repository.resolveQuestion("due", Resolution.NO)
+
+        assertThat(repository.observeReadyToResolveCount().first()).isEqualTo(0)
+        assertThat(repository.observeActiveCount().first()).isEqualTo(1)
+    }
+
     // --- options, tags, forecast metadata (schema v11) ---
 
     @Test

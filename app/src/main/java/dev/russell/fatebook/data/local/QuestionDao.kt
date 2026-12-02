@@ -32,6 +32,17 @@ interface QuestionDao {
     )
     suspend fun countReadyToResolve(nowEpochMs: Long): Int
 
+    @Query(
+        """
+        SELECT COUNT(*) FROM questions
+        WHERE resolved = 0 AND resolveByEpochMs <= :nowEpochMs
+        """
+    )
+    fun observeReadyToResolveCount(nowEpochMs: Long): Flow<Int>
+
+    @Query("SELECT COUNT(*) FROM questions WHERE resolved = 0")
+    fun observeActiveCount(): Flow<Int>
+
     /**
      * Unresolved questions due after [todayEpochMs] and on or before [untilEpochMs]
      * — the "resolving soon" window. Ready-to-resolve rows are excluded.

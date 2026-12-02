@@ -222,17 +222,26 @@ class QuestionRepository @Inject constructor(
      * row would re-emit every observed Flow (and re-run all the mapping and
      * scoring pipelines downstream) on every refresh — including the no-change
      * refreshes that run after each synced mutation.
+     *
+     * A question with a mutation still waiting in the sync queue is left exactly
+     * as it is locally: the server hasn't seen that change yet, so its copy would
+     * undo the optimistic write (a resolved row turns unresolved again, a deleted
+     * one comes back). [SyncRunner] refreshes once the queue has drained, which
+     * is when the server copy lands.
      */
-    private suspend fun commitDtos(dtos: List<QuestionDto>, prune: Boolean) {
+    private suspend fun commitDtos(fetched: List<QuestionDto>, prune: Boolean) {
         // DTO→entity mapping (date parsing, tags serialization) is CPU work that
         // must not run on the caller's (often Main) dispatcher.
-        val (questionEntities, childrenById) = withContext(defaultDispatcher) {
-            dtos.map { it.toEntity() } to dtos.associateBy(
+        val (entityById, childrenById) = withContext(defaultDispatcher) {
+            fetched.associateBy({ it.id }, { it.toEntity() }) to fetched.associateBy(
                 { it.id },
                 { DtoChildren(it.toForecastEntities(), it.toCommentEntities(), it.toOptionEntities()) },
             )
         }
         transactor.transact {
+            val queuedIds = pendingDao.questionIdsWithQueuedMutations().toSet()
+            val dtos = fetched.filterNot { it.id in queuedIds }
+            val questionEntities = dtos.map { entityById.getValue(it.id) }
             val existingById = dtos.map { it.id }
                 .chunked(SQLITE_MAX_BIND_ARGS)
                 .flatMap { dao.getByIds(it) }
@@ -250,7 +259,7 @@ class QuestionRepository @Inject constructor(
                 // Keep server ids from the response + any local-only ids that
                 // haven't synced. Deletions are computed here rather than with
                 // `NOT IN (:keepIds)` so the id list can be chunked.
-                val serverIds = dtos.mapTo(HashSet()) { it.id }
+                val serverIds = fetched.mapTo(HashSet()) { it.id }
                 dao.getAllIds()
                     .filter { it !in serverIds && !it.startsWith(PendingMutationEntity.LOCAL_ID_PREFIX) }
                     .chunked(SQLITE_MAX_BIND_ARGS)

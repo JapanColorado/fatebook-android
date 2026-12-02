@@ -21,6 +21,13 @@ interface PendingMutationDao {
     )
     suspend fun nextPending(): PendingMutationEntity?
 
+    /**
+     * Ids of questions with a mutation that hasn't reached the server yet. ERRORED
+     * rows don't count: they have given up, so the server's copy is the truth again.
+     */
+    @Query("SELECT DISTINCT questionLocalId FROM pending_mutations WHERE status != 'ERRORED'")
+    suspend fun questionIdsWithQueuedMutations(): List<String>
+
     @Query("SELECT * FROM pending_mutations ORDER BY id ASC")
     fun observeAll(): Flow<List<PendingMutationEntity>>
 

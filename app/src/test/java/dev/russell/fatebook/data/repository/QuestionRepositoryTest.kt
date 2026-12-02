@@ -183,6 +183,74 @@ class QuestionRepositoryTest {
     }
 
     @Test
+    fun `refresh does not undo an optimistic change that is still queued`() = runTest {
+        dao.upsertAll(listOf(TestData.questionEntity(id = "q1", resolved = false)))
+        repository.resolveQuestion("q1", Resolution.YES)
+        // The server hasn't seen the resolution yet.
+        api.getQuestionsResponse = {
+            TestData.questionsResponse(items = listOf(TestData.questionDto(id = "q1", resolved = false)))
+        }
+
+        repository.refresh()
+
+        assertThat(dao.storedQuestions.single().resolved).isTrue()
+        assertThat(dao.storedQuestions.single().resolution).isEqualTo("YES")
+    }
+
+    @Test
+    fun `refresh does not bring back a question whose delete is still queued`() = runTest {
+        dao.upsertAll(listOf(TestData.questionEntity(id = "q1"), TestData.questionEntity(id = "q2")))
+        repository.deleteQuestion("q1")
+        api.getQuestionsResponse = {
+            TestData.questionsResponse(
+                items = listOf(TestData.questionDto(id = "q1"), TestData.questionDto(id = "q2")),
+            )
+        }
+
+        repository.refresh()
+
+        assertThat(dao.storedQuestions.map { it.id }).containsExactly("q2")
+        assertThat(forecastDao.storedForecasts.map { it.questionId }).containsExactly("q2")
+    }
+
+    @Test
+    fun `refresh keeps a queued forecast that the server does not have yet`() = runTest {
+        dao.upsertAll(listOf(TestData.questionEntity(id = "q1")))
+        repository.addForecast("q1", 0.9)
+        api.getQuestionsResponse = {
+            TestData.questionsResponse(items = listOf(TestData.questionDto(id = "q1")))
+        }
+
+        repository.refresh()
+
+        assertThat(dao.storedQuestions.single().latestForecast).isEqualTo(0.9)
+        assertThat(forecastDao.storedForecasts.map { it.forecast }).containsExactly(0.9)
+    }
+
+    @Test
+    fun `refresh takes the server copy once the queued change has given up`() = runTest {
+        dao.upsertAll(listOf(TestData.questionEntity(id = "q1", title = "Local edit")))
+        pendingDao.insert(
+            PendingMutationEntity(
+                type = PendingMutationEntity.TYPE_EDIT,
+                questionLocalId = "q1",
+                payloadJson = "{\"title\":\"Local edit\"}",
+                createdAtEpochMs = 0,
+                status = PendingMutationEntity.STATUS_ERRORED,
+                attemptCount = 5,
+                lastError = "HTTP 400",
+            ),
+        )
+        api.getQuestionsResponse = {
+            TestData.questionsResponse(items = listOf(TestData.questionDto(id = "q1", title = "Server title")))
+        }
+
+        repository.refresh()
+
+        assertThat(dao.storedQuestions.single().title).isEqualTo("Server title")
+    }
+
+    @Test
     fun `refresh sets nextCursor from response`() = runTest {
         api.getQuestionsResponse = { TestData.questionsResponse(nextCursor = 42) }
 

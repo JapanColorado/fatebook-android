@@ -24,6 +24,12 @@ class FakePendingMutationDao : PendingMutationDao {
     override suspend fun nextPending(): PendingMutationEntity? =
         _rows.value.firstOrNull { it.status != PendingMutationEntity.STATUS_ERRORED }
 
+    override suspend fun questionIdsWithQueuedMutations(): List<String> =
+        _rows.value
+            .filter { it.status != PendingMutationEntity.STATUS_ERRORED }
+            .map { it.questionLocalId }
+            .distinct()
+
     override fun observeAll(): Flow<List<PendingMutationEntity>> = _rows
 
     override fun observeErrored(): Flow<List<PendingMutationEntity>> =

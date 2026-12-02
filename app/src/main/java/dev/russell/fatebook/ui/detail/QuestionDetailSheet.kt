@@ -989,7 +989,7 @@ private fun EditModeContent(
             modifier = Modifier
                 .weight(1f)
                 .height(52.dp),
-            enabled = !detailState.isSaving,
+            enabled = !detailState.isSaving && detailState.editTitle.isNotBlank(),
             shape = MaterialTheme.shapes.medium,
         ) {
             if (detailState.isSaving) {

@@ -441,6 +441,10 @@ class FeedViewModel @Inject constructor(
 
     fun saveEdit() {
         val state = _detail.value
+        // A question needs a title, as it does on the create screen; saving a
+        // blank one would empty the row at once and queue an edit the server
+        // may never accept.
+        if (state.editTitle.isBlank()) return
         detailMutation(
             "Failed to save changes",
             { s, loading -> s.copy(isSaving = loading) },

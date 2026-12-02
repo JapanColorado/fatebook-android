@@ -470,6 +470,24 @@ class FeedViewModelTest {
     }
 
     @Test
+    fun `saveEdit with a blank title saves nothing and stays in edit mode`() = runTest {
+        val question = TestData.question(id = "q1", title = "Old title")
+
+        val vm = createViewModel()
+        advanceUntilIdle()
+
+        vm.showDetailSheet(question)
+        advanceUntilIdle()
+        vm.enterEditMode()
+        vm.setEditTitle("   ")
+        vm.saveEdit()
+        advanceUntilIdle()
+
+        coVerify(exactly = 0) { repository.editQuestion(any(), any(), any(), any()) }
+        assertThat(vm.detail.value.isEditing).isTrue()
+    }
+
+    @Test
     fun `addComment calls repository and clears text`() = runTest {
         val question = TestData.question(id = "q1")
         val newComment = dev.russell.fatebook.domain.model.Comment(

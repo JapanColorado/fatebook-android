@@ -39,6 +39,29 @@ class SyncRunner @Inject constructor(
         val apiKey = prefs.apiKey ?: return Outcome.SUCCESS
         dao.resetInFlight()
         tempIdToRealId.clear()
+
+        // Drain, refresh, then look again. A mutation queued while the refresh is
+        // on the wire can't start a worker of its own (the unique work is still
+        // running, and KEEP drops the request), so finishing here would strand it
+        // until the next change or app start.
+        while (true) {
+            val drainedAny = drainQueue(apiKey) ?: return Outcome.RETRY
+            if (!drainedAny) break
+            // Refresh once per drain so the local cache reflects any side effects
+            // of the API calls (server-canonical forecasts, comments, etc.).
+            // Best-effort: a refresh failure shouldn't fail the worker.
+            runCatching { repository.refresh() }
+            // Synced mutations may have changed the ready-to-resolve count.
+            runCatching { widgetRefresher.refresh() }
+        }
+        return Outcome.SUCCESS
+    }
+
+    /**
+     * Replay queued mutations in order until none are left. Returns whether any
+     * was processed, or null when the run should stop and be retried later.
+     */
+    private suspend fun drainQueue(apiKey: String): Boolean? {
         var drainedAny = false
 
         while (true) {
@@ -103,28 +126,20 @@ class SyncRunner @Inject constructor(
                 drainedAny = true
             } catch (e: IOException) {
                 dao.markPending(next.id)
-                return Outcome.RETRY
+                return null
             } catch (e: HttpException) {
                 val nextAttempt = next.attemptCount + 1
                 if (nextAttempt >= MAX_HTTP_ATTEMPTS) {
                     dao.markErrored(next.id, "HTTP ${e.code()}: ${e.message()}")
                 } else {
                     dao.markPendingAfterAttempt(next.id, "HTTP ${e.code()}: ${e.message()}")
-                    return Outcome.RETRY
+                    return null
                 }
             } catch (e: Exception) {
                 dao.markErrored(next.id, e.message)
             }
         }
-        // After draining, refresh once so the local cache reflects any side
-        // effects of the API calls (server-canonical forecasts, comments, etc.).
-        // Best-effort: a refresh failure shouldn't fail the worker.
-        if (drainedAny) {
-            runCatching { repository.refresh() }
-            // Synced mutations may have changed the ready-to-resolve count.
-            runCatching { widgetRefresher.refresh() }
-        }
-        return Outcome.SUCCESS
+        return drainedAny
     }
 
     private suspend fun syncCreate(mutation: PendingMutationEntity) {

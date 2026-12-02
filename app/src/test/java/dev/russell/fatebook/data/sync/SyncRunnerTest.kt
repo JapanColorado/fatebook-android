@@ -16,6 +16,7 @@ import dev.russell.fatebook.testutil.TestData
 import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runTest
 import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.Before
@@ -110,6 +111,30 @@ class SyncRunnerTest {
         assertThat(pendingDao.stored).isEmpty()
         // A successful drain refreshes the widget.
         assertThat(widgetRefreshCount).isEqualTo(1)
+    }
+
+    @Test
+    fun `a mutation queued during the post-drain refresh is synced in the same run`() = runTest {
+        enqueuer.enqueueAddForecast("q1", AddForecastPayload(0.7))
+        // The user resolves another question while the refresh is on the wire. Its
+        // own sync request is dropped (the unique work is still running), so this
+        // run is the only thing that can pick it up.
+        var queuedLate = false
+        api.getQuestionsResponse = {
+            if (!queuedLate) {
+                queuedLate = true
+                runBlocking { enqueuer.enqueueResolve("q2", ResolvePayload("YES")) }
+            }
+            TestData.questionsResponse()
+        }
+
+        val outcome = runner.run()
+
+        assertThat(outcome).isEqualTo(SyncRunner.Outcome.SUCCESS)
+        assertThat(api.resolveQuestionCalls.map { it.questionId }).containsExactly("q2")
+        assertThat(pendingDao.stored).isEmpty()
+        // One refresh per drain, so the cache also reflects the late mutation.
+        assertThat(api.getQuestionsCalls).hasSize(2)
     }
 
     @Test

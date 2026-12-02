@@ -310,7 +310,9 @@ fun FeedScreenContent(
                     .fillMaxWidth()
                     .weight(1f),
             ) {
-                if (state.isInitialLoad) {
+                // Skeleton only while there is nothing to show: cached rows appear
+                // at once and the first refresh runs under the pull indicator.
+                if (state.isInitialLoad && state.questions.isEmpty()) {
                     ShimmerQuestionCardList()
                 } else if (state.questions.isEmpty() && !state.isRefreshing) {
                     EmptyLedger(state)

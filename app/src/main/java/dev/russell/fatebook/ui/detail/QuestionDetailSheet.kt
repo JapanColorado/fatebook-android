@@ -656,6 +656,8 @@ private fun ActionRow(
 ) {
     val context = LocalContext.current
     val tint = MaterialTheme.colorScheme.onSurfaceVariant
+    // A question created offline has no URL until its create syncs.
+    val hasUrl = question.url.isNotBlank()
     LedgerRule()
     Row(
         modifier = Modifier.fillMaxWidth(),
@@ -670,17 +672,28 @@ private fun ActionRow(
             }
             IconButton(onClick = {
                 val sendIntent = Intent(Intent.ACTION_SEND).apply {
-                    putExtra(Intent.EXTRA_TEXT, "${question.title}\n${question.url}")
+                    putExtra(
+                        Intent.EXTRA_TEXT,
+                        if (hasUrl) "${question.title}\n${question.url}" else question.title,
+                    )
                     type = "text/plain"
                 }
                 context.startActivity(Intent.createChooser(sendIntent, "Share prediction"))
             }) {
                 Icon(Icons.Default.Share, contentDescription = "Share", tint = tint)
             }
-            IconButton(onClick = {
-                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(question.url)))
-            }) {
-                Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = "Open in Fatebook", tint = tint)
+            // Disabled without a URL: an ACTION_VIEW of "" has no handler and would crash.
+            IconButton(
+                onClick = {
+                    context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(question.url)))
+                },
+                enabled = hasUrl,
+            ) {
+                Icon(
+                    Icons.AutoMirrored.Filled.OpenInNew,
+                    contentDescription = "Open in Fatebook",
+                    tint = if (hasUrl) tint else tint.copy(alpha = 0.38f),
+                )
             }
         }
         Spacer(modifier = Modifier.weight(1f))

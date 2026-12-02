@@ -23,6 +23,7 @@ import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import okhttp3.ResponseBody.Companion.toResponseBody
@@ -192,6 +193,45 @@ class FeedViewModelTest {
         advanceUntilIdle()
 
         assertThat(vm.uiState.value.error).isNull()
+    }
+
+    @Test
+    fun `retry shows the refresh indicator while it waits out the backoff`() = runTest {
+        coEvery { repository.refresh() } throws RuntimeException("Error")
+        val vm = createViewModel()
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+            vm.uiState.collect {}
+        }
+        advanceUntilIdle()
+        assertThat(vm.uiState.value.isRefreshing).isFalse()
+
+        coEvery { repository.refresh() } just Runs
+        vm.refresh()
+        runCurrent()
+
+        // Still inside the one-second backoff: nothing fetched yet, but visibly busy.
+        assertThat(vm.uiState.value.isRefreshing).isTrue()
+        coVerify(exactly = 1) { repository.refresh() }
+
+        advanceUntilIdle()
+        assertThat(vm.uiState.value.isRefreshing).isFalse()
+        coVerify(exactly = 2) { repository.refresh() }
+    }
+
+    @Test
+    fun `refresh requests while one is pending do not stack up`() = runTest {
+        coEvery { repository.refresh() } throws RuntimeException("Error")
+        val vm = createViewModel()
+        advanceUntilIdle()
+
+        coEvery { repository.refresh() } just Runs
+        vm.refresh()
+        vm.refresh()
+        vm.refresh()
+        advanceUntilIdle()
+
+        // The failed initial load plus one retry, not three.
+        coVerify(exactly = 2) { repository.refresh() }
     }
 
     @Test

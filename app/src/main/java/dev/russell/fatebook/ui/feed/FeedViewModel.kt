@@ -295,14 +295,19 @@ class FeedViewModel @Inject constructor(
     }
 
     fun refresh() {
+        // One at a time: a second request while one is running or waiting out its
+        // backoff would only repeat the same fetch.
+        if (_isRefreshing.value) return
+        // Set before the backoff, so a pull or a Retry tap shows the spinner at once
+        // instead of nothing for up to 16 seconds.
+        _isRefreshing.value = true
         viewModelScope.launch {
-            if (retryCount > 0) {
-                val delayMs = 1000L * (1 shl (retryCount - 1).coerceAtMost(4))
-                delay(delayMs)
-            }
-            _isRefreshing.value = true
-            _error.value = null
             try {
+                if (retryCount > 0) {
+                    val delayMs = 1000L * (1 shl (retryCount - 1).coerceAtMost(4))
+                    delay(delayMs)
+                }
+                _error.value = null
                 repository.refresh()
                 _hasMore.value = repository.hasMore()
                 retryCount = 0

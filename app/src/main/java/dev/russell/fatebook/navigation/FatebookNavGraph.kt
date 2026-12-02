@@ -11,7 +11,10 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavType
@@ -54,7 +57,14 @@ fun FatebookNavGraph(
         }
     }
 
-    LaunchedEffect(openCreate, sharedText) {
+    // The launch intent's target applies once. The activity keeps that intent across
+    // rotation, theme changes and process restoration, and the restored back stack
+    // already reflects it: navigating again would stack a second, blank Create
+    // screen over the one being typed in, or reopen one the user had left.
+    var launchTargetApplied by rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        if (launchTargetApplied) return@LaunchedEffect
+        launchTargetApplied = true
         if ((openCreate || sharedText != null) && startDestination == Routes.FEED) {
             navController.navigate(Routes.create(sharedText))
         }

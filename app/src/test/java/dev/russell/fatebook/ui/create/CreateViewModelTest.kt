@@ -119,6 +119,33 @@ class CreateViewModelTest {
     }
 
     @Test
+    fun `a second submit while the first is running creates one question`() = runTest {
+        val vm = createViewModel()
+        vm.setTitle("Will it rain?")
+
+        vm.submit()
+        vm.submit()
+        advanceUntilIdle()
+
+        coVerify(exactly = 1) { repository.createQuestion(any(), any(), any(), any()) }
+    }
+
+    @Test
+    fun `submit after success does not create the question again`() = runTest {
+        val vm = createViewModel()
+        vm.setTitle("Will it rain?")
+        vm.submit()
+        advanceUntilIdle()
+        assertThat(vm.state.value.success).isTrue()
+
+        // The button is live again while the screen animates away.
+        vm.submit()
+        advanceUntilIdle()
+
+        coVerify(exactly = 1) { repository.createQuestion(any(), any(), any(), any()) }
+    }
+
+    @Test
     fun `submit sets error on failure`() = runTest {
         coEvery { repository.createQuestion(any(), any(), any(), any()) } throws RuntimeException("API error")
 

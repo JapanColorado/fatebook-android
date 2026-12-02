@@ -134,15 +134,19 @@ class CreateViewModel @Inject constructor(
 
     fun submit() {
         val current = _state.value
+        // A second tap can land while the first is being written, or after it has
+        // succeeded but before the screen has finished closing. Either would enter
+        // the same prediction twice.
+        if (current.isSubmitting || current.success) return
         if (current.title.isBlank()) {
             _state.value = current.copy(error = "Title is required")
             return
         }
 
+        _state.value = current.copy(isSubmitting = true, error = null)
         // createQuestion is optimistic — it inserts a local-id row + queue entry,
         // then returns. The actual API call happens in SyncWorker.
         viewModelScope.launch {
-            _state.value = current.copy(isSubmitting = true, error = null)
             try {
                 // A tag still sitting in the input field counts too.
                 val tags = withTagInput(current.tags, current.tagInput)

@@ -28,14 +28,8 @@ interface PendingMutationDao {
     @Query("SELECT DISTINCT questionLocalId FROM pending_mutations WHERE status != 'ERRORED'")
     suspend fun questionIdsWithQueuedMutations(): List<String>
 
-    @Query("SELECT * FROM pending_mutations ORDER BY id ASC")
-    fun observeAll(): Flow<List<PendingMutationEntity>>
-
     @Query("SELECT * FROM pending_mutations WHERE status = 'ERRORED' ORDER BY id ASC")
     fun observeErrored(): Flow<List<PendingMutationEntity>>
-
-    @Query("SELECT COUNT(*) FROM pending_mutations WHERE status = 'ERRORED'")
-    fun observeErroredCount(): Flow<Int>
 
     @Query("UPDATE pending_mutations SET status = 'IN_FLIGHT' WHERE id = :id")
     suspend fun markInFlight(id: Long)
@@ -91,9 +85,6 @@ interface PendingMutationDao {
      */
     @Query("UPDATE pending_mutations SET questionLocalId = :newId WHERE questionLocalId = :oldId")
     suspend fun rewriteQuestionId(oldId: String, newId: String)
-
-    @Query("SELECT * FROM pending_mutations WHERE questionLocalId = :questionLocalId ORDER BY id ASC")
-    suspend fun getByQuestion(questionLocalId: String): List<PendingMutationEntity>
 
     @Query("SELECT * FROM pending_mutations WHERE id = :id")
     suspend fun getById(id: Long): PendingMutationEntity?

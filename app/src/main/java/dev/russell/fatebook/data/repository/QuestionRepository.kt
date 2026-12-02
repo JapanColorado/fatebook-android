@@ -612,8 +612,6 @@ class QuestionRepository @Inject constructor(
 
     // --- Sync-error UI helpers ---
 
-    fun observePendingMutationCount(): Flow<Int> = pendingDao.observeErroredCount()
-
     fun observeErroredMutations(): Flow<List<PendingMutationEntity>> =
         pendingDao.observeErrored()
 

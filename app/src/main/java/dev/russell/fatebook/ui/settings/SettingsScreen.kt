@@ -63,7 +63,6 @@ import dev.russell.fatebook.ui.theme.Ledger
 @Composable
 fun SettingsScreen(
     onBack: (() -> Unit)?,
-    onValidated: (() -> Unit)? = null,
     viewModel: SettingsViewModel = hiltViewModel(),
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
@@ -78,12 +77,6 @@ fun SettingsScreen(
 
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
         viewModel.refreshExactAlarmAccess()
-    }
-
-    LaunchedEffect(state.validationResult) {
-        if (state.validationResult == true) {
-            onValidated?.invoke()
-        }
     }
 
     SettingsScreenContent(

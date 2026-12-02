@@ -30,13 +30,8 @@ class FakePendingMutationDao : PendingMutationDao {
             .map { it.questionLocalId }
             .distinct()
 
-    override fun observeAll(): Flow<List<PendingMutationEntity>> = _rows
-
     override fun observeErrored(): Flow<List<PendingMutationEntity>> =
         _rows.map { list -> list.filter { it.status == PendingMutationEntity.STATUS_ERRORED } }
-
-    override fun observeErroredCount(): Flow<Int> =
-        _rows.map { list -> list.count { it.status == PendingMutationEntity.STATUS_ERRORED } }
 
     override suspend fun markInFlight(id: Long) {
         _rows.value = _rows.value.map {
@@ -99,9 +94,6 @@ class FakePendingMutationDao : PendingMutationDao {
             if (it.questionLocalId == oldId) it.copy(questionLocalId = newId) else it
         }
     }
-
-    override suspend fun getByQuestion(questionLocalId: String): List<PendingMutationEntity> =
-        _rows.value.filter { it.questionLocalId == questionLocalId }
 
     override suspend fun getById(id: Long): PendingMutationEntity? =
         _rows.value.firstOrNull { it.id == id }

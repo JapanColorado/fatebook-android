@@ -72,15 +72,3 @@ data class UserDto(
     val name: String?,
     val id: String? = null,
 )
-
-@JsonClass(generateAdapter = true)
-data class ApiErrorDto(
-    val message: String?,
-    val code: String?,
-    val issues: List<ApiIssueDto>?,
-)
-
-@JsonClass(generateAdapter = true)
-data class ApiIssueDto(
-    val message: String?,
-)

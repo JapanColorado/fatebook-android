@@ -176,15 +176,6 @@ class UserPreferences @Inject constructor(
         context.dataStore.edit { it[NOTIFY_RESOLVING_SOON] = enabled }
     }
 
-    fun clearAll() {
-        synchronized(apiKeyLock) {
-            encryptedPrefs.edit().clear().apply()
-            cachedApiKey = null
-            apiKeyLoaded = true
-            if (hasApiKeyLazy.isInitialized()) hasApiKeyLazy.value.value = false
-        }
-    }
-
     companion object {
         private const val KEY_API_KEY = "api_key"
         private const val KEY_DISPLAY_NAME = "display_name"

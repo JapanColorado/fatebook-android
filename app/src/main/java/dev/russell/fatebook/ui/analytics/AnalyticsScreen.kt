@@ -70,6 +70,7 @@ import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 import kotlin.math.abs
+import kotlin.math.roundToInt
 
 @Composable
 fun AnalyticsScreen(
@@ -586,7 +587,7 @@ private fun CalibrationChart(buckets: List<CalibrationBucket>) {
         else buildString {
             append("Calibration chart, predictions folded to 50-100%. ")
             buckets.forEach { b ->
-                append("${b.rangeLabel}: ${(b.actualRate * 100).toInt()}% actual, ${b.count} predictions. ")
+                append("${b.rangeLabel}: ${(b.actualRate * 100).roundToInt()}% actual, ${b.count} predictions. ")
             }
         }
     }
@@ -697,7 +698,7 @@ private fun CalibrationChart(buckets: List<CalibrationBucket>) {
                 )
 
                 val tooltipText =
-                    "${bucket.rangeLabel}: ${(bucket.actualRate * 100).toInt()}% actual (n=${bucket.count})"
+                    "${bucket.rangeLabel}: ${(bucket.actualRate * 100).roundToInt()}% actual (n=${bucket.count})"
                 val textResult = textMeasurer.measure(tooltipText, tooltipStyle)
                 val barCenterX = slotLeft + slotWidth / 2f
                 val tooltipX = (barCenterX - textResult.size.width / 2f)

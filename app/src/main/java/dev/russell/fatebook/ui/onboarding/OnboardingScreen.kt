@@ -1,7 +1,5 @@
 package dev.russell.fatebook.ui.onboarding
 
-import android.content.Intent
-import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -61,6 +59,7 @@ import dev.russell.fatebook.ui.components.LedgerRule
 import dev.russell.fatebook.ui.components.MastheadRule
 import dev.russell.fatebook.ui.components.ProbabilityBar
 import dev.russell.fatebook.ui.components.ReminderTimeDialog
+import dev.russell.fatebook.ui.components.openUrl
 import dev.russell.fatebook.ui.components.rememberNotificationPermissionRequester
 import dev.russell.fatebook.ui.theme.Ledger
 import dev.russell.fatebook.ui.theme.forecastColor
@@ -92,7 +91,7 @@ fun OnboardingScreen(
         onApiKeyChanged = viewModel::setApiKey,
         onConnect = viewModel::connect,
         onOpenApiSetup = {
-            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(API_SETUP_URL)))
+            context.openUrl(API_SETUP_URL)
         },
         onNotificationsEnabledChanged = viewModel::setNotificationsEnabled,
         onReminderTimeChanged = viewModel::setReminderTime,

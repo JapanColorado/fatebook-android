@@ -56,7 +56,9 @@ import dev.russell.fatebook.ui.components.MastheadRule
 import dev.russell.fatebook.ui.components.ReminderTimeDialog
 import dev.russell.fatebook.ui.components.SectionGap
 import dev.russell.fatebook.ui.components.SectionLabel
+import dev.russell.fatebook.ui.components.openUrl
 import dev.russell.fatebook.ui.components.rememberNotificationPermissionRequester
+import dev.russell.fatebook.ui.components.startExternal
 import dev.russell.fatebook.ui.theme.Ledger
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -90,24 +92,21 @@ fun SettingsScreen(
         onReadyToResolveEnabledChanged = viewModel::setReadyToResolveEnabled,
         onResolvingSoonEnabledChanged = viewModel::setResolvingSoonEnabled,
         onGetApiKeyClick = {
-            context.startActivity(
-                Intent(Intent.ACTION_VIEW, Uri.parse("https://fatebook.io/api-setup"))
-            )
+            context.openUrl("https://fatebook.io/api-setup")
         },
         onAllowExactAlarmsClick = {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                context.startActivity(
+                context.startExternal(
                     Intent(
                         Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM,
                         Uri.parse("package:${context.packageName}"),
-                    )
+                    ),
+                    unavailableMessage = "Open Settings > Apps > Special app access > Alarms & reminders",
                 )
             }
         },
         onPrivacyPolicyClick = {
-            context.startActivity(
-                Intent(Intent.ACTION_VIEW, Uri.parse("https://japancolorado.github.io/FatebookApp/privacy-policy"))
-            )
+            context.openUrl("https://japancolorado.github.io/FatebookApp/privacy-policy")
         },
     )
 }

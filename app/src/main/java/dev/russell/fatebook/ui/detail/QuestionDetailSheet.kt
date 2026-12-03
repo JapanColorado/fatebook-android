@@ -1,7 +1,6 @@
 package dev.russell.fatebook.ui.detail
 
 import android.content.Intent
-import android.net.Uri
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -80,6 +79,8 @@ import dev.russell.fatebook.ui.components.SectionGap
 import dev.russell.fatebook.ui.components.SectionLabel
 import dev.russell.fatebook.ui.components.SparklineMath
 import dev.russell.fatebook.ui.components.TagChipRow
+import dev.russell.fatebook.ui.components.openUrl
+import dev.russell.fatebook.ui.components.startExternal
 import dev.russell.fatebook.ui.feed.DetailSheetState
 import dev.russell.fatebook.ui.theme.Ledger
 import dev.russell.fatebook.ui.theme.ResolveAmbiguous
@@ -678,14 +679,14 @@ private fun ActionRow(
                     )
                     type = "text/plain"
                 }
-                context.startActivity(Intent.createChooser(sendIntent, "Share prediction"))
+                context.startExternal(Intent.createChooser(sendIntent, "Share prediction"))
             }) {
                 Icon(Icons.Default.Share, contentDescription = "Share", tint = tint)
             }
             // Disabled without a URL: an ACTION_VIEW of "" has no handler and would crash.
             IconButton(
                 onClick = {
-                    context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(question.url)))
+                    context.openUrl(question.url)
                 },
                 enabled = hasUrl,
             ) {

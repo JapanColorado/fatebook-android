@@ -649,7 +649,9 @@ class AnalyticsViewModelTest {
         seen.clear()
 
         // One Room transaction: both tables' flows emit, one after the other.
-        forecasts.value = listOf(forecast("q1", 0.8))
+        // The forecast made today moves the streak, so scoring the forecasts
+        // before their questions arrive would show up as a state of its own.
+        forecasts.value = listOf(forecast("q1", 0.8), forecast("q2", 0.5, System.currentTimeMillis()))
         testScheduler.runCurrent()
         questions.value = listOf(resolvedQuestion("q1", Resolution.YES))
         advanceUntilIdle()
@@ -657,6 +659,7 @@ class AnalyticsViewModelTest {
         // Not a half-updated state (forecasts without their question) and then the real one.
         assertThat(seen).hasSize(1)
         assertThat(seen.single().brierScore).isWithin(0.0001).of(0.08)
+        assertThat(seen.single().currentStreak).isEqualTo(1)
     }
 
     @Test

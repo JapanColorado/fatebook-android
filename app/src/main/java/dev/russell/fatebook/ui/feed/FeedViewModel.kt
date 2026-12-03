@@ -1,6 +1,7 @@
 package dev.russell.fatebook.ui.feed
 
 import androidx.compose.runtime.Immutable
+import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -30,10 +31,13 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -147,6 +151,7 @@ class FeedViewModel @Inject constructor(
     networkMonitor: NetworkMonitor,
     private val prefs: UserPreferences,
     @DefaultDispatcher private val defaultDispatcher: CoroutineDispatcher,
+    private val savedStateHandle: SavedStateHandle,
 ) : ViewModel() {
 
     private var retryCount = 0
@@ -271,7 +276,86 @@ class FeedViewModel @Inject constructor(
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), FeedUiState())
 
     init {
+        restoreDetailDraft()
+        // Mirror what is being written in the detail sheet into saved state, so
+        // an edit or a comment in progress survives the process being killed in
+        // the background. Slider drags don't change these fields and are skipped
+        // by distinctUntilChanged.
+        _detail
+            .map { DetailDraft.of(it) }
+            .distinctUntilChanged()
+            .drop(1)
+            .onEach { draft ->
+                if (draft == null) {
+                    savedStateHandle.remove<ArrayList<String?>>(KEY_DETAIL_DRAFT)
+                } else {
+                    savedStateHandle[KEY_DETAIL_DRAFT] = draft.toSaved()
+                }
+            }
+            .launchIn(viewModelScope)
         refresh()
+    }
+
+    /** The open question and the text being written on it. */
+    private data class DetailDraft(
+        val questionId: String,
+        val isEditing: Boolean,
+        val editTitle: String,
+        val editNotes: String,
+        val editResolveByEpochDay: Long?,
+        val commentText: String,
+    ) {
+        fun toSaved(): ArrayList<String?> = arrayListOf(
+            questionId, isEditing.toString(), editTitle, editNotes, editResolveByEpochDay?.toString(), commentText,
+        )
+
+        companion object {
+            fun of(state: DetailSheetState): DetailDraft? {
+                val question = state.question ?: return null
+                return DetailDraft(
+                    questionId = question.id,
+                    isEditing = state.isEditing,
+                    editTitle = state.editTitle,
+                    editNotes = state.editNotes,
+                    editResolveByEpochDay = state.editResolveBy?.toEpochDay(),
+                    commentText = state.commentText,
+                )
+            }
+
+            fun fromSaved(saved: List<String?>?): DetailDraft? {
+                if (saved == null || saved.size != 6) return null
+                return DetailDraft(
+                    questionId = saved[0] ?: return null,
+                    isEditing = saved[1].toBoolean(),
+                    editTitle = saved[2].orEmpty(),
+                    editNotes = saved[3].orEmpty(),
+                    editResolveByEpochDay = saved[4]?.toLongOrNull(),
+                    commentText = saved[5].orEmpty(),
+                )
+            }
+        }
+    }
+
+    private fun restoreDetailDraft() {
+        val draft = DetailDraft.fromSaved(savedStateHandle.get<ArrayList<String?>>(KEY_DETAIL_DRAFT)) ?: return
+        viewModelScope.launch {
+            val question = repository.getQuestion(draft.questionId)
+            if (question == null) {
+                // Deleted or pruned in the meantime: nothing to reopen.
+                savedStateHandle.remove<ArrayList<String?>>(KEY_DETAIL_DRAFT)
+                return@launch
+            }
+            showDetailSheet(question)
+            _detail.update {
+                it.copy(
+                    isEditing = draft.isEditing,
+                    editTitle = draft.editTitle,
+                    editNotes = draft.editNotes,
+                    editResolveBy = draft.editResolveByEpochDay?.let(LocalDate::ofEpochDay),
+                    commentText = draft.commentText,
+                )
+            }
+        }
     }
 
     fun setFilter(filter: FeedFilter) {
@@ -679,6 +763,7 @@ class FeedViewModel @Inject constructor(
 
     private companion object {
         const val QUICK_ACTION_UNDO_MS = 5_000L
+        const val KEY_DETAIL_DRAFT = "detail_draft"
     }
 
     private fun classifyError(e: Exception, fallback: String): FeedError {

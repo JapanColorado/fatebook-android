@@ -1,5 +1,6 @@
 package dev.russell.fatebook.ui.feed
 
+import androidx.lifecycle.SavedStateHandle
 import com.google.common.truth.Truth.assertThat
 import dev.russell.fatebook.data.network.NetworkMonitor
 import dev.russell.fatebook.data.preferences.UserPreferences
@@ -62,7 +63,7 @@ class FeedQuickActionTest {
         Dispatchers.resetMain()
     }
 
-    private fun viewModel() = FeedViewModel(repository, networkMonitor, prefs, testDispatcher)
+    private fun viewModel() = FeedViewModel(repository, networkMonitor, prefs, testDispatcher, SavedStateHandle())
 
     private val yes = QuickAction.Resolve(Resolution.YES)
 

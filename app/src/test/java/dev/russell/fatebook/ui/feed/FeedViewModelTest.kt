@@ -1,5 +1,6 @@
 package dev.russell.fatebook.ui.feed
 
+import androidx.lifecycle.SavedStateHandle
 import com.google.common.truth.Truth.assertThat
 import dev.russell.fatebook.data.network.NetworkMonitor
 import dev.russell.fatebook.data.preferences.UserPreferences
@@ -32,6 +33,7 @@ import org.junit.Before
 import org.junit.Test
 import retrofit2.HttpException
 import retrofit2.Response
+import java.time.LocalDate
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class FeedViewModelTest {
@@ -64,8 +66,70 @@ class FeedViewModelTest {
         Dispatchers.resetMain()
     }
 
-    private fun createViewModel(): FeedViewModel {
-        return FeedViewModel(repository, networkMonitor, prefs, testDispatcher)
+    private fun createViewModel(savedStateHandle: SavedStateHandle = SavedStateHandle()): FeedViewModel {
+        return FeedViewModel(repository, networkMonitor, prefs, testDispatcher, savedStateHandle)
+    }
+
+    // --- detail sheet across process death ---
+
+    @Test
+    fun `an edit in progress is restored after the process is killed`() = runTest {
+        val question = TestData.question(id = "q1", title = "Original")
+        coEvery { repository.getQuestion("q1") } returns question
+        val saved = SavedStateHandle()
+        val vm = createViewModel(saved)
+        vm.showDetailSheet(question)
+        vm.enterEditMode()
+        vm.setEditTitle("Original, reworded")
+        vm.setEditNotes("because")
+        vm.setEditResolveBy(LocalDate.of(2031, 2, 3))
+        vm.setCommentText("half a comment")
+        advanceUntilIdle()
+
+        // What Android hands back to a recreated ViewModel is the saved handle.
+        val restored = createViewModel(saved)
+        advanceUntilIdle()
+
+        val detail = restored.detail.value
+        assertThat(detail.question).isEqualTo(question)
+        assertThat(detail.isEditing).isTrue()
+        assertThat(detail.editTitle).isEqualTo("Original, reworded")
+        assertThat(detail.editNotes).isEqualTo("because")
+        assertThat(detail.editResolveBy).isEqualTo(LocalDate.of(2031, 2, 3))
+        assertThat(detail.commentText).isEqualTo("half a comment")
+    }
+
+    @Test
+    fun `a closed sheet stays closed after the process is killed`() = runTest {
+        val question = TestData.question(id = "q1")
+        coEvery { repository.getQuestion("q1") } returns question
+        val saved = SavedStateHandle()
+        val vm = createViewModel(saved)
+        vm.showDetailSheet(question)
+        advanceUntilIdle()
+        vm.dismissDetailSheet()
+        advanceUntilIdle()
+
+        val restored = createViewModel(saved)
+        advanceUntilIdle()
+
+        assertThat(restored.detail.value.question).isNull()
+    }
+
+    @Test
+    fun `a saved sheet for a question that no longer exists is dropped`() = runTest {
+        val question = TestData.question(id = "gone")
+        val saved = SavedStateHandle()
+        val vm = createViewModel(saved)
+        vm.showDetailSheet(question)
+        advanceUntilIdle()
+        coEvery { repository.getQuestion("gone") } returns null
+
+        val restored = createViewModel(saved)
+        advanceUntilIdle()
+
+        assertThat(restored.detail.value.question).isNull()
+        assertThat(saved.get<Any>("detail_draft")).isNull()
     }
 
     @Test

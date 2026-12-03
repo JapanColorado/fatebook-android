@@ -48,6 +48,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
@@ -310,6 +311,21 @@ fun FeedScreenContent(
                     .fillMaxWidth()
                     .weight(1f),
             ) {
+                // Paging is by page of the whole feed, but the list shows one
+                // filter of it, so a page can add few rows here or none. Asking
+                // for the next page only when the user scrolls near the end
+                // stalled whenever the rows on hand didn't fill the screen
+                // (nothing to scroll) or the filter had none yet (no list at
+                // all). So: whenever more can be loaded and the end is in view,
+                // load. A failure stops it until the error is cleared.
+                val canLoadMore by rememberUpdatedState(
+                    state.hasMore && !state.isLoadingMore && !state.isRefreshing && state.error == null,
+                )
+                val nothingToShow = state.questions.isEmpty()
+                LaunchedEffect(canLoadMore, nothingToShow) {
+                    if (canLoadMore && nothingToShow) onLoadMore()
+                }
+
                 // Skeleton only while there is nothing to show: cached rows appear
                 // at once and the first refresh runs under the pull indicator.
                 if (state.isInitialLoad && state.questions.isEmpty()) {
@@ -326,10 +342,12 @@ fun FeedScreenContent(
                         snapshotFlow {
                             val info = listState.layoutInfo
                             val lastVisible = info.visibleItemsInfo.lastOrNull()?.index ?: 0
-                            lastVisible >= info.totalItemsCount - 3
+                            // canLoadMore drops while a page loads and comes back
+                            // after it, which re-fires this if the end is still in view.
+                            canLoadMore && lastVisible >= info.totalItemsCount - 3
                         }
                             .distinctUntilChanged()
-                            .collect { nearEnd -> if (nearEnd) onLoadMore() }
+                            .collect { loadNow -> if (loadNow) onLoadMore() }
                     }
 
                     LazyColumn(

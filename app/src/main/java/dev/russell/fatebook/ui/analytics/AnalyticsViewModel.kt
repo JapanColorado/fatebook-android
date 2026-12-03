@@ -358,6 +358,9 @@ class AnalyticsViewModel @Inject constructor(
 
             var streak = 0
             var day = LocalDate.now()
+            // Today isn't over yet: a day with nothing so far doesn't end a run
+            // that reached yesterday. It ends once a whole day is missed.
+            if (day !in datesWithForecasts) day = day.minusDays(1)
             while (datesWithForecasts.contains(day)) {
                 streak++
                 day = day.minusDays(1)

@@ -572,6 +572,28 @@ class AnalyticsViewModelTest {
         assertThat(streak).isEqualTo(1)
     }
 
+    @Test
+    fun `a streak that reached yesterday still stands before today's first forecast`() {
+        val today = LocalDate.now()
+        val zone = ZoneId.systemDefault()
+        val forecasts = listOf(
+            forecast("q1", 0.5, today.minusDays(1).atStartOfDay(zone).toInstant().toEpochMilli()),
+            forecast("q2", 0.5, today.minusDays(2).atStartOfDay(zone).toInstant().toEpochMilli()),
+        )
+        assertThat(AnalyticsViewModel.computeStreak(forecasts)).isEqualTo(2)
+    }
+
+    @Test
+    fun `a streak is over once a whole day was missed`() {
+        val today = LocalDate.now()
+        val zone = ZoneId.systemDefault()
+        val forecasts = listOf(
+            forecast("q1", 0.5, today.minusDays(2).atStartOfDay(zone).toInstant().toEpochMilli()),
+            forecast("q2", 0.5, today.minusDays(3).atStartOfDay(zone).toInstant().toEpochMilli()),
+        )
+        assertThat(AnalyticsViewModel.computeStreak(forecasts)).isEqualTo(0)
+    }
+
     // --- Daily Activity ---
 
     @Test

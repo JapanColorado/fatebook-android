@@ -94,6 +94,23 @@ class SettingsViewModelTest {
     }
 
     @Test
+    fun `validateAndSave while offline reports the connection, not the key`() = runTest {
+        coEvery { connector.connect(any()) } returns ConnectResult.NoConnection
+
+        val vm = createViewModel()
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+            vm.state.collect {}
+        }
+        advanceUntilIdle()
+
+        vm.validateAndSave()
+        advanceUntilIdle()
+
+        assertThat(vm.state.value.validationResult).isFalse()
+        assertThat(vm.state.value.validationError).isEqualTo(ConnectResult.NoConnection.errorMessage)
+    }
+
+    @Test
     fun `validateAndSave sets error on failure`() = runTest {
         coEvery { connector.connect(any()) } returns ConnectResult.Invalid
 

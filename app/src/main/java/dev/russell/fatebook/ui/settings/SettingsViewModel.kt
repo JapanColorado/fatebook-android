@@ -90,13 +90,9 @@ class SettingsViewModel @Inject constructor(
             _validationError.value = null
             _validationResult.value = null
 
-            when (connector.connect(_apiKey.value)) {
-                ConnectResult.Success -> _validationResult.value = true
-                ConnectResult.Invalid -> {
-                    _validationResult.value = false
-                    _validationError.value = "Invalid API key — could not connect to Fatebook"
-                }
-            }
+            val result = connector.connect(_apiKey.value)
+            _validationError.value = result.errorMessage
+            _validationResult.value = result == ConnectResult.Success
             _isValidating.value = false
         }
     }

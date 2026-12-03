@@ -65,16 +65,14 @@ class OnboardingViewModel @Inject constructor(
         if (key.isBlank() || _state.value.isConnecting) return
         viewModelScope.launch {
             _state.update { it.copy(isConnecting = true, connectError = null) }
-            when (connector.connect(key)) {
-                ConnectResult.Success -> _state.update {
+            val result = connector.connect(key)
+            if (result == ConnectResult.Success) {
+                _state.update {
                     it.copy(isConnecting = false, connected = true, page = PAGE_NOTIFICATIONS)
                 }
-                ConnectResult.Invalid -> _state.update {
-                    it.copy(
-                        isConnecting = false,
-                        connected = false,
-                        connectError = "Invalid API key — could not connect to Fatebook",
-                    )
+            } else {
+                _state.update {
+                    it.copy(isConnecting = false, connected = false, connectError = result.errorMessage)
                 }
             }
         }

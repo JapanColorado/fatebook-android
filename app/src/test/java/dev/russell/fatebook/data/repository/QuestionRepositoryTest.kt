@@ -30,6 +30,7 @@ import io.mockk.mockk
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.test.runTest
+import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.Before
 import org.junit.Test
 import java.time.Instant
@@ -687,15 +688,40 @@ class QuestionRepositoryTest {
     // --- validateApiKey ---
 
     @Test
-    fun `validateApiKey returns true on success`() = runTest {
-        assertThat(repository.validateApiKey()).isTrue()
+    fun `checkApiKey accepts a key the API answers for`() = runTest {
+        assertThat(repository.checkApiKey()).isEqualTo(ApiKeyCheck.Valid)
     }
 
     @Test
-    fun `validateApiKey returns false on exception`() = runTest {
+    fun `checkApiKey reports a network failure as no connection`() = runTest {
+        api.validateApiKeyError = java.io.IOException("Unable to resolve host")
+
+        assertThat(repository.checkApiKey()).isEqualTo(ApiKeyCheck.NoConnection)
+    }
+
+    @Test
+    fun `checkApiKey reports an unauthorized answer as a rejected key`() = runTest {
+        api.validateApiKeyError = retrofit2.HttpException(
+            retrofit2.Response.error<Any>(401, "".toResponseBody()),
+        )
+
+        assertThat(repository.checkApiKey()).isEqualTo(ApiKeyCheck.Rejected)
+    }
+
+    @Test
+    fun `checkApiKey reports an outage or rate limit as a server error`() = runTest {
+        api.validateApiKeyError = retrofit2.HttpException(
+            retrofit2.Response.error<Any>(503, "".toResponseBody()),
+        )
+
+        assertThat(repository.checkApiKey()).isEqualTo(ApiKeyCheck.ServerError(503))
+    }
+
+    @Test
+    fun `checkApiKey treats an unreadable answer as a rejected key`() = runTest {
         api.validateApiKeyError = RuntimeException("Unauthorized")
 
-        assertThat(repository.validateApiKey()).isFalse()
+        assertThat(repository.checkApiKey()).isEqualTo(ApiKeyCheck.Rejected)
     }
 
     // --- forecast storage during refresh ---

@@ -19,7 +19,7 @@ class ApiKeyConnectorTest {
     @Test
     fun `valid key is trimmed and kept`() = runTest {
         every { prefs.apiKey } returns null
-        coEvery { repository.validateApiKey() } returns true
+        coEvery { repository.checkApiKey() } returns ApiKeyCheck.Valid
 
         val result = connector.connect("  abc  ")
 
@@ -31,7 +31,7 @@ class ApiKeyConnectorTest {
     @Test
     fun `invalid key restores the previous key`() = runTest {
         every { prefs.apiKey } returns "old"
-        coEvery { repository.validateApiKey() } returns false
+        coEvery { repository.checkApiKey() } returns ApiKeyCheck.Rejected
 
         val result = connector.connect("new")
 
@@ -43,9 +43,37 @@ class ApiKeyConnectorTest {
     }
 
     @Test
+    fun `being offline is reported as no connection, not as a bad key`() = runTest {
+        every { prefs.apiKey } returns "old"
+        coEvery { repository.checkApiKey() } returns ApiKeyCheck.NoConnection
+
+        val result = connector.connect("new")
+
+        assertThat(result).isEqualTo(ConnectResult.NoConnection)
+        assertThat(result.errorMessage).contains("connection")
+        // The untested key is not kept.
+        verifyOrder {
+            prefs.apiKey = "new"
+            prefs.apiKey = "old"
+        }
+    }
+
+    @Test
+    fun `a Fatebook outage is reported as such and keeps the previous key`() = runTest {
+        every { prefs.apiKey } returns "old"
+        coEvery { repository.checkApiKey() } returns ApiKeyCheck.ServerError(503)
+
+        val result = connector.connect("new")
+
+        assertThat(result).isEqualTo(ConnectResult.ServerError(503))
+        assertThat(result.errorMessage).contains("503")
+        verify { prefs.apiKey = "old" }
+    }
+
+    @Test
     fun `changing to a different valid key forgets the inferred identity`() = runTest {
         every { prefs.apiKey } returns "old"
-        coEvery { repository.validateApiKey() } returns true
+        coEvery { repository.checkApiKey() } returns ApiKeyCheck.Valid
 
         connector.connect("new")
 
@@ -56,7 +84,7 @@ class ApiKeyConnectorTest {
     @Test
     fun `re-entering the same key keeps the identity`() = runTest {
         every { prefs.apiKey } returns "same"
-        coEvery { repository.validateApiKey() } returns true
+        coEvery { repository.checkApiKey() } returns ApiKeyCheck.Valid
 
         connector.connect("same")
 

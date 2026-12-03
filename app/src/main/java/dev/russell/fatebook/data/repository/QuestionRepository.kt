@@ -34,6 +34,7 @@ import dev.russell.fatebook.domain.model.QuestionOption
 import dev.russell.fatebook.domain.model.QuestionType
 import dev.russell.fatebook.domain.model.Resolution
 import dev.russell.fatebook.di.DefaultDispatcher
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
@@ -44,6 +45,8 @@ import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
+import retrofit2.HttpException
+import java.io.IOException
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
@@ -58,6 +61,20 @@ import javax.inject.Singleton
  * limit is 999 on Android < 14 — chunk every id list below it.
  */
 private const val SQLITE_MAX_BIND_ARGS = 900
+
+/** Outcome of [QuestionRepository.checkApiKey]. */
+sealed interface ApiKeyCheck {
+    data object Valid : ApiKeyCheck
+
+    /** Fatebook answered and did not accept the key. */
+    data object Rejected : ApiKeyCheck
+
+    /** No answer at all: offline, DNS failure, timeout. */
+    data object NoConnection : ApiKeyCheck
+
+    /** Fatebook answered, but with a rate limit or an outage rather than a verdict. */
+    data class ServerError(val code: Int) : ApiKeyCheck
+}
 
 @Singleton
 class QuestionRepository @Inject constructor(
@@ -515,12 +532,23 @@ class QuestionRepository @Inject constructor(
         syncScheduler.schedule()
     }
 
-    suspend fun validateApiKey(): Boolean {
+    /**
+     * Ask Fatebook whether the key now in prefs works. Only an answer from
+     * Fatebook about the key counts as a rejection: being offline, or the
+     * service being down, says nothing about the key.
+     */
+    suspend fun checkApiKey(): ApiKeyCheck {
         return try {
             api.validateApiKey()
-            true
+            ApiKeyCheck.Valid
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: IOException) {
+            ApiKeyCheck.NoConnection
+        } catch (e: HttpException) {
+            if (e.code() == 429 || e.code() >= 500) ApiKeyCheck.ServerError(e.code()) else ApiKeyCheck.Rejected
         } catch (_: Exception) {
-            false
+            ApiKeyCheck.Rejected
         }
     }
 

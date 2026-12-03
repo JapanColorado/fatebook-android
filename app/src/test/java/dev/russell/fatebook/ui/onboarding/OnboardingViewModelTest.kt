@@ -91,6 +91,22 @@ class OnboardingViewModelTest {
     }
 
     @Test
+    fun `connecting while offline says so instead of blaming the key`() = runTest {
+        coEvery { connector.connect(any()) } returns ConnectResult.NoConnection
+        val vm = vm()
+        vm.next()
+        vm.setApiKey("good-key")
+
+        vm.connect()
+        advanceUntilIdle()
+
+        val state = vm.state.value
+        assertThat(state.connected).isFalse()
+        assertThat(state.connectError).isEqualTo(ConnectResult.NoConnection.errorMessage)
+        assertThat(state.connectError).doesNotContain("API key")
+    }
+
+    @Test
     fun `blank key does not attempt a connection`() = runTest {
         val vm = vm()
         vm.connect()

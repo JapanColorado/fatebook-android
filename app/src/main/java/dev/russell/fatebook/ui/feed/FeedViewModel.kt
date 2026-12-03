@@ -169,6 +169,14 @@ class FeedViewModel @Inject constructor(
     private val _pendingQuickAction = MutableStateFlow<PendingQuickAction?>(null)
     private var quickActionJob: Job? = null
 
+    /**
+     * Questions whose quick action is being written, as they looked before it.
+     * Their rows stay hidden while the list still shows that earlier state:
+     * between the undo window closing and the database reporting the change,
+     * the row would otherwise slide back in and out again.
+     */
+    private val _committing = MutableStateFlow<List<Question>>(emptyList())
+
     // COUNT queries: the masthead only needs two numbers, not a second and third
     // copy of the question list mapped to domain models on every cache change.
     private val readyCount: Flow<Int> = repository.observeReadyToResolveCount()
@@ -247,14 +255,22 @@ class FeedViewModel @Inject constructor(
             questionsFlow, _filter, _isRefreshing, _error,
             _searchQuery, _selectedTag, availableTags, sort, _isInitialLoad,
             _hasMore, _isLoadingMore, isOffline, syncErrors, _showSyncErrorsSheet,
-            readyCount, openCount, _pendingQuickAction,
+            readyCount, openCount, _pendingQuickAction, _committing,
         )
     ) { args ->
         val pending = args[16] as PendingQuickAction?
         @Suppress("UNCHECKED_CAST")
+        val committing = args[17] as List<Question>
+        @Suppress("UNCHECKED_CAST")
         FeedUiState(
             questions = (args[0] as List<Question>).let { questions ->
-                if (pending == null) questions else questions.filterNot { it.id == pending.question.id }
+                if (pending == null && committing.isEmpty()) {
+                    questions
+                } else {
+                    questions.filterNot { q ->
+                        q.id == pending?.question?.id || committing.any { it.isSameStateAs(q) }
+                    }
+                }
             },
             filter = args[1] as FeedFilter,
             isRefreshing = args[2] as Boolean,
@@ -654,10 +670,12 @@ class FeedViewModel @Inject constructor(
         val job = quickActionJob
         quickActionJob = null
         val pending = _pendingQuickAction.value ?: return
+        // Before the pending action is cleared, so the row is never unhidden in between.
+        _committing.update { it + pending.question }
         _pendingQuickAction.value = null
-        // NonCancellable: an app close flushes moments before viewModelScope dies.
         viewModelScope.launch {
-            withContext(NonCancellable) {
+            // NonCancellable: an app close flushes moments before viewModelScope dies.
+            val written = withContext(NonCancellable) {
                 try {
                     when (val action = pending.action) {
                         is QuickAction.Resolve ->
@@ -667,9 +685,19 @@ class FeedViewModel @Inject constructor(
                             resolveBy = LocalDate.now().plusWeeks(1),
                         )
                     }
+                    true
                 } catch (e: Exception) {
                     _error.value = classifyError(e, "Failed to update question")
+                    false
                 }
+            }
+            try {
+                // The write is in; the list catches up a moment later. Once it has,
+                // the row no longer matches its earlier state and shows (or is
+                // gone) on its own. A failed write brings the row straight back.
+                if (written) delay(QUICK_ACTION_SETTLE_MS)
+            } finally {
+                _committing.update { it - pending.question }
             }
         }
         // Last: when the timer itself lands here, this cancels the running coroutine.
@@ -763,8 +791,13 @@ class FeedViewModel @Inject constructor(
 
     private companion object {
         const val QUICK_ACTION_UNDO_MS = 5_000L
+        const val QUICK_ACTION_SETTLE_MS = 1_000L
         const val KEY_DETAIL_DRAFT = "detail_draft"
     }
+
+    /** Same question, still unresolved or resolved as it was, with the same date. */
+    private fun Question.isSameStateAs(other: Question): Boolean =
+        id == other.id && resolved == other.resolved && resolveBy == other.resolveBy
 
     private fun classifyError(e: Exception, fallback: String): FeedError {
         return when (e) {

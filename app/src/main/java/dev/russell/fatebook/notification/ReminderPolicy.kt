@@ -1,5 +1,6 @@
 package dev.russell.fatebook.notification
 
+import dev.russell.fatebook.domain.model.Question
 import java.time.Instant
 import java.time.ZonedDateTime
 
@@ -22,6 +23,15 @@ object ReminderPolicy {
             now.toLocalDate().plusDays(1).atTime(hour, minute).atZone(now.zone)
         }
     }
+
+    /**
+     * Whether a YES/NO/"+1 week" tap on a question's notification should still
+     * be carried out. The notification can outlive the state it was posted for:
+     * the question may since have been resolved, pushed back or deleted (in the
+     * app, on the website, or by an earlier tap), and resolving cannot be undone.
+     */
+    fun actionStillApplies(question: Question?): Boolean =
+        question != null && question.isReadyToResolve
 
     /**
      * True if a prediction was made on the same local calendar day as [now].

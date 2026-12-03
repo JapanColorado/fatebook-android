@@ -33,6 +33,7 @@ import dev.russell.fatebook.domain.model.Question
 import dev.russell.fatebook.domain.model.QuestionOption
 import dev.russell.fatebook.domain.model.QuestionType
 import dev.russell.fatebook.domain.model.Resolution
+import dev.russell.fatebook.notification.DueNotifications
 import dev.russell.fatebook.di.DefaultDispatcher
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
@@ -88,6 +89,7 @@ class QuestionRepository @Inject constructor(
     private val transactor: Transactor,
     private val enqueuer: MutationEnqueuer,
     private val syncScheduler: SyncScheduler,
+    private val dueNotifications: DueNotifications,
     moshi: Moshi,
     @DefaultDispatcher private val defaultDispatcher: CoroutineDispatcher,
 ) {
@@ -463,7 +465,18 @@ class QuestionRepository @Inject constructor(
             dao.updateResolution(questionId, resolution.apiValue, System.currentTimeMillis())
             enqueuer.enqueueResolve(questionId, ResolvePayload(resolution.apiValue))
         }
+        retireDueNotification(questionId)
         syncScheduler.schedule()
+    }
+
+    /**
+     * [questionId] has just stopped being due. Take down its "ready to resolve"
+     * notification, which would otherwise keep offering YES/NO for a question
+     * that is already dealt with until the user swipes it away.
+     */
+    private suspend fun retireDueNotification(questionId: String) {
+        val remainingDue = countReadyToResolve()
+        runCatching { dueNotifications.dismiss(questionId, remainingDue) }
     }
 
     /**
@@ -499,6 +512,7 @@ class QuestionRepository @Inject constructor(
                 ),
             )
         }
+        retireDueNotification(questionId)
         syncScheduler.schedule()
     }
 
@@ -529,6 +543,7 @@ class QuestionRepository @Inject constructor(
                 ),
             )
         }
+        if (allResolvedAfter) retireDueNotification(questionId)
         syncScheduler.schedule()
     }
 
@@ -572,6 +587,8 @@ class QuestionRepository @Inject constructor(
                 EditPayload(title = title, resolveByEpochMs = resolveByMs, notes = notes),
             )
         }
+        // Pushed past today: no longer due.
+        if (resolveByMs != null && resolveByMs > todayUtcMs()) retireDueNotification(questionId)
         syncScheduler.schedule()
     }
 
@@ -591,6 +608,7 @@ class QuestionRepository @Inject constructor(
                 enqueuer.enqueueDelete(questionId)
             }
         }
+        retireDueNotification(questionId)
         if (!isLocal) {
             syncScheduler.schedule()
         }

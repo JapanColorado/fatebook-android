@@ -17,6 +17,7 @@ import dev.russell.fatebook.domain.model.McResolution
 import dev.russell.fatebook.domain.model.QuestionType
 import dev.russell.fatebook.domain.model.Resolution
 import dev.russell.fatebook.testutil.FakeCommentDao
+import dev.russell.fatebook.testutil.FakeDueNotifications
 import dev.russell.fatebook.testutil.FakeFatebookApi
 import dev.russell.fatebook.testutil.FakeForecastDao
 import dev.russell.fatebook.testutil.FakeOptionDao
@@ -44,6 +45,7 @@ class QuestionRepositoryTest {
     private lateinit var commentDao: FakeCommentDao
     private lateinit var optionDao: FakeOptionDao
     private lateinit var pendingDao: FakePendingMutationDao
+    private lateinit var dueNotifications: FakeDueNotifications
     private lateinit var prefs: UserPreferences
     private lateinit var enqueuer: MutationEnqueuer
     private var scheduleCallCount = 0
@@ -57,6 +59,7 @@ class QuestionRepositoryTest {
         commentDao = FakeCommentDao()
         optionDao = FakeOptionDao()
         pendingDao = FakePendingMutationDao()
+        dueNotifications = FakeDueNotifications()
         prefs = mockk(relaxed = true)
         every { prefs.apiKey } returns "test-api-key"
         every { prefs.fullHistorySynced } returns flowOf(false)
@@ -75,6 +78,7 @@ class QuestionRepositoryTest {
             transactor = transactor,
             enqueuer = enqueuer,
             syncScheduler = syncScheduler,
+            dueNotifications = dueNotifications,
             moshi = Moshi.Builder().build(),
             defaultDispatcher = kotlinx.coroutines.Dispatchers.Unconfined,
         )
@@ -520,6 +524,74 @@ class QuestionRepositoryTest {
         assertThat(pendingDao.stored.single().type).isEqualTo(PendingMutationEntity.TYPE_RESOLVE)
         assertThat(api.resolveQuestionCalls).isEmpty()
         assertThat(scheduleCallCount).isEqualTo(1)
+    }
+
+    // --- ready-to-resolve notifications ---
+
+    private val overdue = Instant.parse("2020-01-01T00:00:00Z").toEpochMilli()
+
+    @Test
+    fun `resolving a question retires its notification and reports how many are still due`() = runTest {
+        dao.upsertAll(
+            listOf(
+                TestData.questionEntity(id = "q1", resolveByEpochMs = overdue),
+                TestData.questionEntity(id = "q2", resolveByEpochMs = overdue),
+            ),
+        )
+
+        repository.resolveQuestion("q1", Resolution.YES)
+        repository.resolveQuestion("q2", Resolution.NO)
+
+        // The second count of 0 is what takes the group summary down too.
+        assertThat(dueNotifications.dismissed).containsExactly("q1" to 1, "q2" to 0).inOrder()
+    }
+
+    @Test
+    fun `pushing the resolve date past today retires the notification, other edits do not`() = runTest {
+        dao.upsertAll(listOf(TestData.questionEntity(id = "q1", resolveByEpochMs = overdue)))
+
+        repository.editQuestion("q1", title = "Reworded")
+        assertThat(dueNotifications.dismissed).isEmpty()
+
+        repository.editQuestion("q1", resolveBy = LocalDate.now().plusWeeks(1))
+        assertThat(dueNotifications.dismissed).containsExactly("q1" to 0)
+    }
+
+    @Test
+    fun `moving the resolve date to a day that is still due keeps the notification`() = runTest {
+        dao.upsertAll(listOf(TestData.questionEntity(id = "q1", resolveByEpochMs = overdue)))
+
+        repository.editQuestion("q1", resolveBy = LocalDate.now())
+
+        assertThat(dueNotifications.dismissed).isEmpty()
+    }
+
+    @Test
+    fun `deleting a question retires its notification`() = runTest {
+        dao.upsertAll(listOf(TestData.questionEntity(id = "q1", resolveByEpochMs = overdue)))
+
+        repository.deleteQuestion("q1")
+
+        assertThat(dueNotifications.dismissed).containsExactly("q1" to 0)
+    }
+
+    @Test
+    fun `a non-exclusive multiple-choice question retires its notification once every option is resolved`() = runTest {
+        dao.upsertAll(
+            listOf(TestData.questionEntity(id = "mc", questionType = "MULTIPLE_CHOICE", resolveByEpochMs = overdue)),
+        )
+        optionDao.upsertAll(
+            listOf(
+                TestData.optionEntity(id = "a", questionId = "mc"),
+                TestData.optionEntity(id = "b", questionId = "mc"),
+            ),
+        )
+
+        repository.resolveOption("mc", "a", resolvedYes = true)
+        assertThat(dueNotifications.dismissed).isEmpty()
+
+        repository.resolveOption("mc", "b", resolvedYes = false)
+        assertThat(dueNotifications.dismissed).containsExactly("mc" to 0)
     }
 
     // --- editQuestion (optimistic) ---

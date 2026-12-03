@@ -1,6 +1,7 @@
 package dev.russell.fatebook.notification
 
 import com.google.common.truth.Truth.assertThat
+import dev.russell.fatebook.testutil.TestData
 import org.junit.Test
 import java.time.Duration
 import java.time.ZoneId
@@ -26,6 +27,36 @@ class ReminderPolicyTest {
     fun `a prediction just before local midnight is yesterday`() {
         val lateYesterday = now.withHour(0).minusMinutes(1).toInstant().toEpochMilli()
         assertThat(ReminderPolicy.predictedToday(lateYesterday, now)).isFalse()
+    }
+
+    // --- actionStillApplies ---
+
+    private val yesterday = java.time.LocalDate.now().minusDays(1)
+        .atStartOfDay(java.time.ZoneOffset.UTC).toInstant()
+    private val nextWeek = java.time.LocalDate.now().plusWeeks(1)
+        .atStartOfDay(java.time.ZoneOffset.UTC).toInstant()
+
+    @Test
+    fun `a notification action applies to a question that is still due`() {
+        val due = TestData.question(resolveBy = yesterday, resolved = false)
+        assertThat(ReminderPolicy.actionStillApplies(due)).isTrue()
+    }
+
+    @Test
+    fun `a notification action is dropped once the question is resolved`() {
+        val resolved = TestData.question(resolveBy = yesterday, resolved = true)
+        assertThat(ReminderPolicy.actionStillApplies(resolved)).isFalse()
+    }
+
+    @Test
+    fun `a notification action is dropped once the question was pushed back`() {
+        val pushed = TestData.question(resolveBy = nextWeek, resolved = false)
+        assertThat(ReminderPolicy.actionStillApplies(pushed)).isFalse()
+    }
+
+    @Test
+    fun `a notification action is dropped for a question that no longer exists`() {
+        assertThat(ReminderPolicy.actionStillApplies(null)).isFalse()
     }
 
     // --- nextOccurrence ---

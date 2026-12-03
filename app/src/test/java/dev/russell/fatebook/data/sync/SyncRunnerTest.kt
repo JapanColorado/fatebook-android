@@ -12,6 +12,7 @@ import dev.russell.fatebook.testutil.FakeForecastDao
 import dev.russell.fatebook.testutil.FakeOptionDao
 import dev.russell.fatebook.testutil.FakePendingMutationDao
 import dev.russell.fatebook.testutil.FakeQuestionDao
+import dev.russell.fatebook.testutil.NoDueNotifications
 import dev.russell.fatebook.testutil.TestData
 import io.mockk.every
 import io.mockk.mockk
@@ -66,6 +67,7 @@ class SyncRunnerTest {
             transactor = transactor,
             enqueuer = enqueuer,
             syncScheduler = noopScheduler,
+            dueNotifications = NoDueNotifications,
             moshi = Moshi.Builder().build(),
             defaultDispatcher = kotlinx.coroutines.Dispatchers.Unconfined,
         )

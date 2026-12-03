@@ -41,15 +41,18 @@ class ResolveActionReceiver : BroadcastReceiver() {
         val pendingResult = goAsync()
         CoroutineScope(Dispatchers.IO).launch {
             try {
-                if (resolution != null) {
-                    repository.resolveQuestion(questionId, resolution)
-                } else {
-                    // Same mutation as the detail sheet's "+1 week": push from
-                    // today, since an overdue date plus a week may still be past.
-                    repository.editQuestion(
-                        questionId = questionId,
-                        resolveBy = LocalDate.now().plusWeeks(1),
-                    )
+                // A stale notification does nothing but go away.
+                if (ReminderPolicy.actionStillApplies(repository.getQuestion(questionId))) {
+                    if (resolution != null) {
+                        repository.resolveQuestion(questionId, resolution)
+                    } else {
+                        // Same mutation as the detail sheet's "+1 week": push from
+                        // today, since an overdue date plus a week may still be past.
+                        repository.editQuestion(
+                            questionId = questionId,
+                            resolveBy = LocalDate.now().plusWeeks(1),
+                        )
+                    }
                 }
                 val manager = NotificationManagerCompat.from(context)
                 manager.cancel(notificationId)

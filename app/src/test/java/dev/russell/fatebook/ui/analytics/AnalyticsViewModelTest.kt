@@ -45,7 +45,7 @@ class AnalyticsViewModelTest {
     fun setup() {
         Dispatchers.setMain(testDispatcher)
         every { repository.observeAll() } returns flowOf(emptyList())
-        every { repository.observeAllForecasts() } returns flowOf(emptyList())
+        every { repository.observeOwnForecasts() } returns flowOf(emptyList())
         // Already synced by default so init doesn't kick off the history pull.
         every { prefs.fullHistorySynced } returns flowOf(true)
     }

@@ -84,7 +84,8 @@ class AnalyticsViewModel @Inject constructor(
     // to Room changes; sync-progress ticks merge in via the trivial combine below.
     private val analytics: Flow<AnalyticsUiState> = combine(
         repository.observeAll(),
-        repository.observeAllForecasts(),
+        // The user's own forecasts only: shared questions cache everyone's.
+        repository.observeOwnForecasts(),
     ) { allQuestions, allForecasts ->
         val forecastsByQuestion = allForecasts.groupBy { it.questionId }
         // MC options can resolve while their parent question is still open, so

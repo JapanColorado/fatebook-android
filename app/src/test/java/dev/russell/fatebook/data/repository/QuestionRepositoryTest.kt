@@ -3,6 +3,7 @@ package dev.russell.fatebook.data.repository
 import app.cash.turbine.test
 import com.google.common.truth.Truth.assertThat
 import com.squareup.moshi.Moshi
+import dev.russell.fatebook.data.local.ForecastEntity
 import dev.russell.fatebook.data.local.PendingMutationEntity
 import dev.russell.fatebook.data.local.Transactor
 import dev.russell.fatebook.data.preferences.UserPreferences
@@ -746,6 +747,113 @@ class QuestionRepositoryTest {
         repository.refresh()
 
         assertThat(dao.storedQuestions[0].latestForecast).isEqualTo(0.9)
+    }
+
+    @Test
+    fun `latest forecast on a shared question is the signed-in user's, not the last forecaster's`() = runTest {
+        every { prefs.userId } returns "me"
+        val dto = TestData.questionDto(
+            forecasts = listOf(
+                ForecastDto("me", 0.3, "2020-01-01T00:00:00Z", null),
+                ForecastDto("friend", 0.9, "2020-06-01T00:00:00Z", null),
+            ),
+        )
+        api.getQuestionsResponse = { QuestionsResponseDto(listOf(dto), null) }
+
+        repository.refresh()
+
+        assertThat(dao.storedQuestions[0].latestForecast).isEqualTo(0.3)
+        // Everyone's forecasts are still cached for the shared history view.
+        assertThat(forecastDao.storedForecasts).hasSize(2)
+    }
+
+    @Test
+    fun `a shared question the user has not forecast on has no latest forecast`() = runTest {
+        every { prefs.userId } returns "me"
+        val dto = TestData.questionDto(
+            forecasts = listOf(ForecastDto("friend", 0.9, "2020-06-01T00:00:00Z", "2099-01-01T00:00:00Z")),
+        )
+        api.getQuestionsResponse = { QuestionsResponseDto(listOf(dto), null) }
+
+        repository.refresh()
+
+        assertThat(dao.storedQuestions[0].latestForecast).isNull()
+        // The question still hides forecasts, whoever made the last one.
+        assertThat(dao.storedQuestions[0].forecastHiddenUntilEpochMs)
+            .isEqualTo(Instant.parse("2099-01-01T00:00:00Z").toEpochMilli())
+    }
+
+    @Test
+    fun `option latest forecast is the signed-in user's`() = runTest {
+        every { prefs.userId } returns "me"
+        val dto = TestData.questionDto(
+            questionType = "MULTIPLE_CHOICE",
+            options = listOf(TestData.optionDto(id = "a")),
+            forecasts = listOf(
+                ForecastDto("me", 0.2, "2020-01-01T00:00:00Z", null, optionId = "a"),
+                ForecastDto("friend", 0.8, "2020-06-01T00:00:00Z", null, optionId = "a"),
+            ),
+        )
+        api.getQuestionsResponse = { QuestionsResponseDto(listOf(dto), null) }
+
+        repository.refresh()
+
+        assertThat(optionDao.storedOptions.single().latestForecast).isEqualTo(0.2)
+    }
+
+    @Test
+    fun `the first refresh already knows whose forecasts are yours`() = runTest {
+        // Nothing stored yet: the id is inferred from this very response.
+        var stored: String? = null
+        every { prefs.userId } answers { stored }
+        every { prefs.userId = any() } answers { stored = firstArg() }
+        fun fc(user: String, p: Double, at: String) = ForecastDto(user, p, at, null)
+        api.getQuestionsResponse = {
+            TestData.questionsResponse(
+                items = listOf(
+                    TestData.questionDto(
+                        id = "shared",
+                        forecasts = listOf(fc("me", 0.3, "2020-01-01T00:00:00Z"), fc("friend", 0.9, "2020-06-01T00:00:00Z")),
+                    ),
+                    TestData.questionDto(id = "mine", forecasts = listOf(fc("me", 0.6, "2020-01-01T00:00:00Z"))),
+                ),
+            )
+        }
+
+        repository.refresh()
+
+        assertThat(dao.storedQuestions.first { it.id == "shared" }.latestForecast).isEqualTo(0.3)
+    }
+
+    @Test
+    fun `observeOwnForecasts drops other people's forecasts and keeps unsynced local ones`() = runTest {
+        every { prefs.userId } returns "me"
+        dao.upsertAll(listOf(TestData.questionEntity(id = "q1")))
+        forecastDao.upsertAll(
+            listOf(
+                ForecastEntity(questionId = "q1", forecast = 0.3, createdAtEpochMs = 1, userId = "me"),
+                ForecastEntity(questionId = "q1", forecast = 0.9, createdAtEpochMs = 2, userId = "friend"),
+                ForecastEntity(questionId = "q1", forecast = 0.5, createdAtEpochMs = 3, userId = null),
+            ),
+        )
+
+        val own = repository.observeOwnForecasts().first()
+
+        assertThat(own.map { it.forecast }).containsExactly(0.3, 0.5)
+    }
+
+    @Test
+    fun `observeOwnForecasts keeps everything while the user id is unknown`() = runTest {
+        every { prefs.userId } returns null
+        dao.upsertAll(listOf(TestData.questionEntity(id = "q1")))
+        forecastDao.upsertAll(
+            listOf(
+                ForecastEntity(questionId = "q1", forecast = 0.3, createdAtEpochMs = 1, userId = "a"),
+                ForecastEntity(questionId = "q1", forecast = 0.9, createdAtEpochMs = 2, userId = "b"),
+            ),
+        )
+
+        assertThat(repository.observeOwnForecasts().first()).hasSize(2)
     }
 
     @Test

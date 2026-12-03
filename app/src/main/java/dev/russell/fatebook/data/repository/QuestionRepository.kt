@@ -154,8 +154,19 @@ class QuestionRepository @Inject constructor(
     fun observeAll(): Flow<List<Question>> =
         dao.observeAll().joinOptions()
 
-    fun observeAllForecasts(): Flow<List<ForecastEntity>> =
+    /**
+     * The signed-in user's forecasts: synced rows carrying their user id, plus
+     * local rows that haven't synced yet (no user id). Shared questions also
+     * cache other people's forecasts, which must not count towards the user's
+     * own scores. Nothing is filtered until the user id has been inferred.
+     */
+    fun observeOwnForecasts(): Flow<List<ForecastEntity>> =
         forecastDao.observeAll()
+            .map { all ->
+                val me = currentUserId() ?: return@map all
+                all.filter { it.userId == null || it.userId == me }
+            }
+            .flowOn(defaultDispatcher)
 
     /**
      * questionId → lower-cased concatenation of that question's comments, for
@@ -191,8 +202,9 @@ class QuestionRepository @Inject constructor(
         }
         val response = api.getQuestions()
         nextCursor = response.nextCursor
-        commitDtos(response.items, prune = true)
+        // Before the commit: mapping needs to know whose forecasts are "yours".
         captureCurrentUser(response.items)
+        commitDtos(response.items, prune = true)
     }
 
     /** Load the next page and append to cache. Returns true if more pages exist. */
@@ -216,8 +228,8 @@ class QuestionRepository @Inject constructor(
             cursor = response.nextCursor
             nextCursor = cursor
         } while (cursor != null)
-        commitDtos(collected, prune = true)
         captureCurrentUser(collected)
+        commitDtos(collected, prune = true)
     }
 
     private class DtoChildren(
@@ -243,9 +255,10 @@ class QuestionRepository @Inject constructor(
         // DTO→entity mapping (date parsing, tags serialization) is CPU work that
         // must not run on the caller's (often Main) dispatcher.
         val (entityById, childrenById) = withContext(defaultDispatcher) {
-            fetched.associateBy({ it.id }, { it.toEntity() }) to fetched.associateBy(
+            val me = currentUserId()
+            fetched.associateBy({ it.id }, { it.toEntity(me) }) to fetched.associateBy(
                 { it.id },
-                { DtoChildren(it.toForecastEntities(), it.toCommentEntities(), it.toOptionEntities()) },
+                { DtoChildren(it.toForecastEntities(), it.toCommentEntities(), it.toOptionEntities(me)) },
             )
         }
         transactor.transact {
@@ -309,6 +322,9 @@ class QuestionRepository @Inject constructor(
             .sortedWith(
                 compareBy({ it.createdAtEpochMs }, { it.optionId ?: "" }, { it.forecast }),
             )
+
+    /** The inferred id of the signed-in user, or null while it isn't known. */
+    private fun currentUserId(): String? = prefs.userId?.takeIf { it.isNotBlank() }
 
     /**
      * The public API never says which user an API key belongs to. On a
@@ -647,16 +663,25 @@ class QuestionRepository @Inject constructor(
     // --- Mappers ---
 
     /**
-     * Latest forecast at the question level (null [optionId]) or on one option.
+     * Latest forecast at the question level (null [optionId]) or on one option,
+     * made by [userId] — everyone's when [userId] is null. A shared question
+     * carries other people's forecasts too, and "your latest forecast" must not
+     * be whichever of them forecast last.
      * Option-level forecasts live in the question's forecasts array keyed by
      * optionId — options[].forecasts is a duplicate view and is never read.
      */
-    private fun List<ForecastDto>?.latestFor(optionId: String?): ForecastDto? =
-        this?.filter { it.forecast != null && it.optionId == optionId }
-            ?.maxByOrNull { it.createdAt ?: "" }
+    private fun List<ForecastDto>?.latestFor(optionId: String?, userId: String?): ForecastDto? =
+        this?.filter {
+            it.forecast != null && it.optionId == optionId &&
+                (userId == null || it.userId == null || it.userId == userId)
+        }?.maxByOrNull { it.createdAt ?: "" }
 
-    private fun QuestionDto.toEntity(): QuestionEntity {
-        val latest = forecasts.latestFor(optionId = null)
+    /** [me] is the signed-in user's id, or null while it hasn't been inferred. */
+    private fun QuestionDto.toEntity(me: String?): QuestionEntity {
+        val latest = forecasts.latestFor(optionId = null, userId = me)
+        // Hiding is a property of the question, so it holds whoever forecast last.
+        val hiddenUntil = (latest ?: forecasts.latestFor(optionId = null, userId = null))
+            ?.hideForecastsUntil
 
         return QuestionEntity(
             id = id,
@@ -669,7 +694,7 @@ class QuestionRepository @Inject constructor(
             latestForecast = latest?.forecast,
             latestForecastAtEpochMs = latest?.createdAt?.let { parseInstant(it).toEpochMilli() },
             url = url ?: "https://fatebook.io/q/$id",
-            forecastHiddenUntilEpochMs = latest?.hideForecastsUntil?.let {
+            forecastHiddenUntilEpochMs = hiddenUntil?.let {
                 try { parseInstant(it).toEpochMilli() } catch (_: Exception) { null }
             },
             notes = notes,
@@ -695,9 +720,9 @@ class QuestionRepository @Inject constructor(
                 )
             } ?: emptyList()
 
-    private fun QuestionDto.toOptionEntities(): List<OptionEntity> =
+    private fun QuestionDto.toOptionEntities(me: String?): List<OptionEntity> =
         options?.map { option ->
-            val latest = forecasts.latestFor(option.id)
+            val latest = forecasts.latestFor(option.id, userId = me)
             OptionEntity(
                 id = option.id,
                 questionId = id,

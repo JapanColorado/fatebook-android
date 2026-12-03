@@ -10,6 +10,8 @@ class FakeFatebookApi : FatebookApi {
         TestData.questionsResponse()
     }
     var createQuestionResult: String = "https://fatebook.io/q/new"
+    /** Runs once the server has "accepted" a comment, before the call returns. */
+    var onAddComment: (() -> Unit)? = null
     /** Thrown after the call is recorded: the request "arrived" but the reply didn't. */
     var createQuestionError: Exception? = null
     var resolveQuestionError: Exception? = null
@@ -140,6 +142,7 @@ class FakeFatebookApi : FatebookApi {
     ) {
         addCommentError?.let { throw it }
         addCommentCalls.add(questionId to comment)
+        onAddComment?.invoke()
     }
 
     override suspend fun setSharedPublicly(

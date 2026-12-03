@@ -9,6 +9,11 @@ import dev.russell.fatebook.data.preferences.UserPreferences
 import dev.russell.fatebook.data.remote.FatebookApi
 import dev.russell.fatebook.data.repository.QuestionRepository
 import dev.russell.fatebook.widget.WidgetRefresher
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.withContext
 import retrofit2.HttpException
 import java.io.IOException
 import java.time.ZoneOffset
@@ -66,6 +71,8 @@ class SyncRunner @Inject constructor(
         var drainedAny = false
 
         while (true) {
+            // A stopping worker leaves between mutations, never halfway through one.
+            currentCoroutineContext().ensureActive()
             val next = dao.nextPending() ?: break
             dao.markInFlight(next.id)
 
@@ -76,55 +83,61 @@ class SyncRunner @Inject constructor(
                         syncCreate(next)
                     PendingMutationEntity.TYPE_ADD_FORECAST -> {
                         val payload = enqueuer.decodeForecast(next.payloadJson)
-                        api.addForecast(questionId, payload.forecast, apiKey, payload.optionId)
-                        dao.delete(next.id)
+                        sendThenRemove(next.id) {
+                            api.addForecast(questionId, payload.forecast, apiKey, payload.optionId)
+                        }
                     }
                     PendingMutationEntity.TYPE_RESOLVE -> {
                         val payload = enqueuer.decodeResolve(next.payloadJson)
-                        api.resolveQuestion(
-                            questionId = questionId,
-                            resolution = payload.resolution,
-                            apiKey = apiKey,
-                            questionType = payload.questionType,
-                            optionId = payload.optionId,
-                        )
-                        dao.delete(next.id)
+                        sendThenRemove(next.id) {
+                            api.resolveQuestion(
+                                questionId = questionId,
+                                resolution = payload.resolution,
+                                apiKey = apiKey,
+                                questionType = payload.questionType,
+                                optionId = payload.optionId,
+                            )
+                        }
                     }
                     PendingMutationEntity.TYPE_EDIT -> {
                         val payload = enqueuer.decodeEdit(next.payloadJson)
-                        api.editQuestion(
-                            questionId = questionId,
-                            title = payload.title,
-                            resolveBy = payload.resolveByEpochMs?.toIsoLocalDate(),
-                            notes = payload.notes,
-                            apiKey = apiKey,
-                        )
-                        dao.delete(next.id)
+                        sendThenRemove(next.id) {
+                            api.editQuestion(
+                                questionId = questionId,
+                                title = payload.title,
+                                resolveBy = payload.resolveByEpochMs?.toIsoLocalDate(),
+                                notes = payload.notes,
+                                apiKey = apiKey,
+                            )
+                        }
                     }
                     PendingMutationEntity.TYPE_DELETE -> {
-                        api.deleteQuestion(questionId)
-                        dao.delete(next.id)
+                        sendThenRemove(next.id) { api.deleteQuestion(questionId) }
                     }
                     PendingMutationEntity.TYPE_SET_SHARED -> {
                         val payload = enqueuer.decodeSetShared(next.payloadJson)
-                        api.setSharedPublicly(
-                            questionId = questionId,
-                            sharedPublicly = payload.sharedPublicly,
-                            unlisted = payload.unlisted,
-                            apiKey = apiKey,
-                        )
-                        dao.delete(next.id)
+                        sendThenRemove(next.id) {
+                            api.setSharedPublicly(
+                                questionId = questionId,
+                                sharedPublicly = payload.sharedPublicly,
+                                unlisted = payload.unlisted,
+                                apiKey = apiKey,
+                            )
+                        }
                     }
                     PendingMutationEntity.TYPE_ADD_COMMENT -> {
                         val payload = enqueuer.decodeAddComment(next.payloadJson)
-                        api.addComment(questionId, payload.comment, apiKey)
-                        dao.delete(next.id)
+                        sendThenRemove(next.id) { api.addComment(questionId, payload.comment, apiKey) }
                     }
                     else -> {
                         dao.markErrored(next.id, "Unknown type: ${next.type}")
                     }
                 }
                 drainedAny = true
+            } catch (e: CancellationException) {
+                // A stopped sync is not a failed mutation. The row stays IN_FLIGHT
+                // and the next run resets it.
+                throw e
             } catch (e: IOException) {
                 dao.markPending(next.id)
                 return null
@@ -142,6 +155,21 @@ class SyncRunner @Inject constructor(
         }
         return drainedAny
     }
+
+    /**
+     * Make [call] and then take the mutation off the queue, as one step that
+     * cancellation cannot split. WorkManager stops the worker when the network
+     * drops or the system needs the slot; if that landed between the server
+     * accepting the request and the row being removed, the next run sent the
+     * same mutation again (a comment posted twice, a second "resolve" or
+     * "delete" that the server rejects and that then shows as a sync issue).
+     * The request itself is bounded by the HTTP client's timeouts.
+     */
+    private suspend fun sendThenRemove(mutationId: Long, call: suspend () -> Unit) =
+        withContext(NonCancellable) {
+            call()
+            dao.delete(mutationId)
+        }
 
     /**
      * Send a queued create, then swap the local row for the server's.
@@ -186,14 +214,19 @@ class SyncRunner @Inject constructor(
                     )
                     dao.updatePayload(mutation.id, enqueuer.encodeCreate(payload))
                 }
-                val url = api.createQuestion(
-                    payload.title,
-                    payload.resolveByEpochMs.toIsoLocalDate(),
-                    payload.forecast,
-                    payload.tags.takeIf { it.isNotEmpty() },
-                )
-                payload = payload.copy(serverUrl = url)
-                dao.updatePayload(mutation.id, enqueuer.encodeCreate(payload))
+                // Send and record as one step: once the server has the question,
+                // the row must say so even if the worker is being stopped.
+                payload = withContext(NonCancellable) {
+                    val url = api.createQuestion(
+                        payload.title,
+                        payload.resolveByEpochMs.toIsoLocalDate(),
+                        payload.forecast,
+                        payload.tags.takeIf { it.isNotEmpty() },
+                    )
+                    payload.copy(serverUrl = url).also {
+                        dao.updatePayload(mutation.id, enqueuer.encodeCreate(it))
+                    }
+                }
             }
         }
 

@@ -2,6 +2,8 @@ package dev.russell.fatebook.testutil
 
 import dev.russell.fatebook.data.local.PendingMutationDao
 import dev.russell.fatebook.data.local.PendingMutationEntity
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.map
@@ -88,6 +90,8 @@ class FakePendingMutationDao : PendingMutationDao {
     }
 
     override suspend fun delete(id: Long) {
+        // Room's suspend calls fail in a cancelled coroutine; so does this one.
+        currentCoroutineContext().ensureActive()
         _rows.value = _rows.value.filter { it.id != id }
     }
 

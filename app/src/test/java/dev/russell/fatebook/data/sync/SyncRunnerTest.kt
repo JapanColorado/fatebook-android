@@ -15,7 +15,9 @@ import dev.russell.fatebook.testutil.FakeQuestionDao
 import dev.russell.fatebook.testutil.TestData
 import io.mockk.every
 import io.mockk.mockk
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runTest
 import okhttp3.ResponseBody.Companion.toResponseBody
@@ -135,6 +137,26 @@ class SyncRunnerTest {
         assertThat(pendingDao.stored).isEmpty()
         // One refresh per drain, so the cache also reflects the late mutation.
         assertThat(api.getQuestionsCalls).hasSize(2)
+    }
+
+    @Test
+    fun `a sync stopped while a mutation is on the wire does not send it again`() = runTest {
+        enqueuer.enqueueAddComment("q1", AddCommentPayload("first"))
+        enqueuer.enqueueAddComment("q1", AddCommentPayload("second"))
+        // The worker is stopped after the server has taken the first comment
+        // but before the app has recorded that.
+        lateinit var sync: Job
+        api.onAddComment = { sync.cancel() }
+
+        sync = launch { runner.run() }
+        sync.join()
+
+        assertThat(api.addCommentCalls.map { it.second }).containsExactly("first")
+        // "first" is off the queue, so the next run can't post it twice;
+        // "second" was never started and is still waiting.
+        val left = pendingDao.stored.single()
+        assertThat(enqueuer.decodeAddComment(left.payloadJson).comment).isEqualTo("second")
+        assertThat(left.status).isEqualTo(PendingMutationEntity.STATUS_PENDING)
     }
 
     @Test

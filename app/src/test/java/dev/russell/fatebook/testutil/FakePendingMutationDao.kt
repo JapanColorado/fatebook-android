@@ -95,6 +95,10 @@ class FakePendingMutationDao : PendingMutationDao {
         _rows.value = _rows.value.filter { it.id != id }
     }
 
+    override suspend fun deleteAll() {
+        _rows.value = emptyList()
+    }
+
     override suspend fun deleteByQuestion(questionLocalId: String) {
         _rows.value = _rows.value.filter { it.questionLocalId != questionLocalId }
     }

@@ -80,6 +80,10 @@ interface PendingMutationDao {
     @Query("DELETE FROM pending_mutations WHERE id = :id")
     suspend fun delete(id: Long)
 
+    /** Drop the whole queue, errored rows included. Only for an account change. */
+    @Query("DELETE FROM pending_mutations")
+    suspend fun deleteAll()
+
     @Query("DELETE FROM pending_mutations WHERE questionLocalId = :questionLocalId")
     suspend fun deleteByQuestion(questionLocalId: String)
 

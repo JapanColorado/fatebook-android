@@ -526,6 +526,90 @@ class QuestionRepositoryTest {
         assertThat(scheduleCallCount).isEqualTo(1)
     }
 
+    // --- adoptApiKey (a different key was accepted) ---
+
+    /** A cache and a queue left behind by [user], whose id is in prefs. */
+    private suspend fun cachedAccount(user: String): () -> String? {
+        var stored: String? = user
+        every { prefs.userId } answers { stored }
+        every { prefs.userId = any() } answers { stored = firstArg() }
+        dao.upsertAll(listOf(TestData.questionEntity(id = "old-q")))
+        forecastDao.upsertAll(
+            listOf(ForecastEntity(questionId = "old-q", forecast = 0.3, createdAtEpochMs = 1, userId = user)),
+        )
+        repository.addForecast("old-q", 0.4)
+        repository.createQuestion("Queued offline", LocalDate.now().plusDays(3), 0.5)
+        return { stored }
+    }
+
+    private fun feedOf(user: String, vararg ids: String) = TestData.questionsResponse(
+        items = ids.map {
+            TestData.questionDto(id = it, forecasts = listOf(ForecastDto(user, 0.5, "2020-01-02T00:00:00Z", null)))
+        },
+    )
+
+    @Test
+    fun `a key for another account replaces the cache and drops the old account's queue`() = runTest {
+        val storedUser = cachedAccount("alice")
+        api.getQuestionsResponse = { feedOf("bob", "bob-q1", "bob-q2") }
+
+        val cleared = repository.adoptApiKey()
+
+        assertThat(cleared).isTrue()
+        // Nothing of alice's is left: not her synced question, not her unsynced
+        // one, and no queued change that would now be sent as bob.
+        assertThat(dao.storedQuestions.map { it.id }).containsExactly("bob-q1", "bob-q2")
+        assertThat(forecastDao.storedForecasts.map { it.questionId }.toSet()).containsExactly("bob-q1", "bob-q2")
+        assertThat(pendingDao.stored).isEmpty()
+        assertThat(storedUser()).isEqualTo("bob")
+        assertThat(dueNotifications.dismissAllCount).isEqualTo(1)
+    }
+
+    @Test
+    fun `a new key for the same account keeps the cache and the queue`() = runTest {
+        val storedUser = cachedAccount("alice")
+        val queuedBefore = pendingDao.stored
+        scheduleCallCount = 0
+        // old-q is beyond what this page shows; it must not be pruned by the check.
+        api.getQuestionsResponse = { feedOf("alice", "other-q") }
+
+        val cleared = repository.adoptApiKey()
+
+        assertThat(cleared).isFalse()
+        assertThat(dao.storedQuestions.map { it.id }).contains("old-q")
+        assertThat(pendingDao.stored).isEqualTo(queuedBefore)
+        assertThat(storedUser()).isEqualTo("alice")
+        // The waiting changes get sent with the new key.
+        assertThat(scheduleCallCount).isEqualTo(1)
+        assertThat(dueNotifications.dismissAllCount).isEqualTo(0)
+    }
+
+    @Test
+    fun `an account that can't be identified is treated as a different one`() = runTest {
+        cachedAccount("alice")
+        // The new key's feed has no forecasts to recognise anyone by.
+        api.getQuestionsResponse = { TestData.questionsResponse(items = emptyList()) }
+
+        assertThat(repository.adoptApiKey()).isTrue()
+
+        assertThat(dao.storedQuestions).isEmpty()
+        assertThat(pendingDao.stored).isEmpty()
+    }
+
+    @Test
+    fun `nothing is cleared when the new key's feed can't be fetched`() = runTest {
+        val storedUser = cachedAccount("alice")
+        val queuedBefore = pendingDao.stored
+        api.getQuestionsResponse = { throw java.io.IOException("timeout") }
+
+        val failure = runCatching { repository.adoptApiKey() }.exceptionOrNull()
+
+        assertThat(failure).isInstanceOf(java.io.IOException::class.java)
+        assertThat(dao.storedQuestions.map { it.id }).contains("old-q")
+        assertThat(pendingDao.stored).isEqualTo(queuedBefore)
+        assertThat(storedUser()).isEqualTo("alice")
+    }
+
     // --- ready-to-resolve notifications ---
 
     private val overdue = Instant.parse("2020-01-01T00:00:00Z").toEpochMilli()

@@ -354,6 +354,13 @@ class QuestionRepository @Inject constructor(
      */
     private fun captureCurrentUser(dtos: List<QuestionDto>) {
         if (prefs.userId != null) return
+        val (userId, name) = inferUser(dtos) ?: return
+        prefs.userId = userId
+        if (prefs.displayName == null) name?.let { prefs.displayName = it }
+    }
+
+    /** The forecaster present on the most of [dtos], with their display name if seen. */
+    private fun inferUser(dtos: List<QuestionDto>): Pair<String, String?>? {
         val questionCounts = HashMap<String, Int>()
         val names = HashMap<String, String>()
         for (dto in dtos) {
@@ -367,9 +374,64 @@ class QuestionRepository @Inject constructor(
                 names.putIfAbsent(id, name)
             }
         }
-        val userId = questionCounts.maxByOrNull { it.value }?.key ?: return
-        prefs.userId = userId
-        if (prefs.displayName == null) names[userId]?.let { prefs.displayName = it }
+        val userId = questionCounts.maxByOrNull { it.value }?.key ?: return null
+        return userId to names[userId]
+    }
+
+    /**
+     * A different API key has just been accepted (it is already in prefs).
+     * Everything cached, and everything waiting to sync, belongs to whoever the
+     * previous key was for, so work out whether that is still the same person.
+     *
+     * The API never names the key's owner; the same inference as
+     * [captureCurrentUser] is run on the new key's feed and compared with the
+     * stored id.
+     *
+     * - Same person (a regenerated key): keep the cache and the queue. Waiting
+     *   changes are sent with the new key; ones that already failed stay in the
+     *   sync-issues list for the user to retry or discard.
+     * - Someone else, or no way to tell: drop the cache, the stored identity and
+     *   the whole queue. Queued changes can't be delivered any more: sent with
+     *   the new key they would be applied to the wrong account or refused.
+     *
+     * Throws what the API throws, before anything has been changed.
+     *
+     * @return true if the previous account's data was cleared.
+     */
+    suspend fun adoptApiKey(): Boolean {
+        val previousUser = currentUserId()
+        val firstPage = api.getQuestions()
+        if (previousUser != null && inferUser(firstPage.items)?.first == previousUser) {
+            syncScheduler.schedule()
+            return false
+        }
+
+        transactor.transact {
+            pendingDao.deleteAll()
+            optionDao.deleteAll()
+            commentDao.deleteAll()
+            forecastDao.deleteAll()
+            dao.deleteAll()
+        }
+        runCatching { dueNotifications.dismissAll() }
+        prefs.userId = null
+        prefs.displayName = null
+
+        // Show the new account straight away from the page already in hand.
+        nextCursor = firstPage.nextCursor
+        captureCurrentUser(firstPage.items)
+        commitDtos(firstPage.items, prune = true)
+        if (firstPage.nextCursor != null && prefs.fullHistorySynced.first()) {
+            // Full-history mode covers every page. Best effort: the key is good
+            // and the next refresh fetches them all anyway.
+            try {
+                loadAllQuestions()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+            }
+        }
+        return true
     }
 
     // ---------- Optimistic mutations ----------

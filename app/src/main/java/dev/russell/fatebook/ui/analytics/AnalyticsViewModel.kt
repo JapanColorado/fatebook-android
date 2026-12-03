@@ -11,13 +11,16 @@ import dev.russell.fatebook.domain.model.QuestionType
 import dev.russell.fatebook.domain.model.Resolution
 import dev.russell.fatebook.di.DefaultDispatcher
 import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -82,27 +85,35 @@ class AnalyticsViewModel @Inject constructor(
 
     // The scoring pipeline is expensive (per-item day loops), so it only reacts
     // to Room changes; sync-progress ticks merge in via the trivial combine below.
+    @OptIn(FlowPreview::class)
     private val analytics: Flow<AnalyticsUiState> = combine(
         repository.observeAll(),
         // The user's own forecasts only: shared questions cache everyone's.
         repository.observeOwnForecasts(),
-    ) { allQuestions, allForecasts ->
-        val forecastsByQuestion = allForecasts.groupBy { it.questionId }
-        // MC options can resolve while their parent question is still open, so
-        // scoring inputs come from ALL questions (the builder filters).
-        val items = buildScoringInputs(allQuestions, forecastsByQuestion)
+        ::Pair,
+    )
+        // A refresh writes questions and forecasts in one transaction, but each
+        // table's flow then emits on its own, so every refresh ran the whole
+        // pipeline twice (the first time on new questions with old forecasts).
+        // Wait for the pair to settle and score once.
+        .debounce(INPUT_SETTLE_MS)
+        .map { (allQuestions, allForecasts) ->
+            val forecastsByQuestion = allForecasts.groupBy { it.questionId }
+            // MC options can resolve while their parent question is still open, so
+            // scoring inputs come from ALL questions (the builder filters).
+            val items = buildScoringInputs(allQuestions, forecastsByQuestion)
 
-        AnalyticsUiState(
-            brierScore = computeBrierScore(items),
-            totalForecasts = countScoredForecasts(items),
-            calibrationBuckets = computeCalibrationBuckets(items),
-            currentStreak = computeStreak(allForecasts),
-            dailyActivity = computeDailyActivity(allForecasts),
-            tagBreakdown = computeTagBreakdown(items),
-            monthlyBrier = computeMonthlyBrier(items),
-            isLoading = false,
-        )
-    }.flowOn(defaultDispatcher)
+            AnalyticsUiState(
+                brierScore = computeBrierScore(items),
+                totalForecasts = countScoredForecasts(items),
+                calibrationBuckets = computeCalibrationBuckets(items),
+                currentStreak = computeStreak(allForecasts),
+                dailyActivity = computeDailyActivity(allForecasts),
+                tagBreakdown = computeTagBreakdown(items),
+                monthlyBrier = computeMonthlyBrier(items),
+                isLoading = false,
+            )
+        }.flowOn(defaultDispatcher)
 
     val uiState: StateFlow<AnalyticsUiState> = combine(analytics, _historySync) { state, sync ->
         state.copy(historySync = sync)
@@ -170,6 +181,9 @@ class AnalyticsViewModel @Inject constructor(
     }
 
     companion object {
+
+        /** How long the question and forecast inputs must hold still before they are scored. */
+        private const val INPUT_SETTLE_MS = 50L
 
         /**
          * Builds the scoring inputs from ALL cached questions:

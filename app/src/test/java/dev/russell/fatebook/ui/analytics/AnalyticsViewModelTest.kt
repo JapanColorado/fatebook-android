@@ -16,6 +16,7 @@ import io.mockk.just
 import io.mockk.mockk
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -609,6 +610,31 @@ class AnalyticsViewModelTest {
         // AnalyticsViewModel observes the existing cache; it must NOT trigger
         // a full network paginate-all on construction (was a major source of jank).
         coVerify(exactly = 0) { repository.loadAllQuestions() }
+    }
+
+    @Test
+    fun `a refresh that changes questions and forecasts is scored once`() = runTest {
+        val questions = MutableStateFlow(emptyList<Question>())
+        val forecasts = MutableStateFlow(emptyList<ForecastEntity>())
+        every { repository.observeAll() } returns questions
+        every { repository.observeOwnForecasts() } returns forecasts
+        val vm = createViewModel()
+        val seen = mutableListOf<AnalyticsUiState>()
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+            vm.uiState.collect { seen += it }
+        }
+        advanceUntilIdle()
+        seen.clear()
+
+        // One Room transaction: both tables' flows emit, one after the other.
+        forecasts.value = listOf(forecast("q1", 0.8))
+        testScheduler.runCurrent()
+        questions.value = listOf(resolvedQuestion("q1", Resolution.YES))
+        advanceUntilIdle()
+
+        // Not a half-updated state (forecasts without their question) and then the real one.
+        assertThat(seen).hasSize(1)
+        assertThat(seen.single().brierScore).isWithin(0.0001).of(0.08)
     }
 
     @Test

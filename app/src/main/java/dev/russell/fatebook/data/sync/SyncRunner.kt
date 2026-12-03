@@ -46,10 +46,9 @@ class SyncRunner @Inject constructor(
         dao.resetInFlight()
         tempIdToRealId.clear()
 
-        // Drain, refresh, then look again. A mutation queued while the refresh is
-        // on the wire can't start a worker of its own (the unique work is still
-        // running, and KEEP drops the request), so finishing here would strand it
-        // until the next change or app start.
+        // Drain, refresh, then look again: a mutation queued while the refresh is
+        // on the wire is sent now rather than by the run appended behind this one
+        // (see SyncWorker), and the cache is refreshed after it too.
         while (true) {
             val drainedAny = drainQueue(apiKey) ?: return Outcome.RETRY
             if (!drainedAny) break

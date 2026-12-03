@@ -249,6 +249,24 @@ class SyncRunnerTest {
     }
 
     @Test
+    fun `a screen still holding the temp id reaches the server question after the create syncs`() = runTest {
+        val localId = repository.createQuestion("Test?", LocalDate.of(2030, 1, 1), 0.7)
+        api.createQuestionResult = "https://fatebook.io/q/test-question--cm123abc456def"
+        api.getQuestionsResponse = {
+            TestData.questionsResponse(
+                items = listOf(TestData.questionDto(id = "cm123abc456def", title = "Test?", resolveBy = "2030-01-01")),
+            )
+        }
+        runner.run()
+
+        // E.g. the detail sheet opened before the sync, now updating the forecast.
+        repository.addForecast(localId, 0.4)
+
+        assertThat(repository.getQuestion(localId)?.id).isEqualTo("cm123abc456def")
+        assertThat(pendingDao.stored.single().questionLocalId).isEqualTo("cm123abc456def")
+    }
+
+    @Test
     fun `CREATE_QUESTION falls back to title+createdAt match when URL has no id suffix`() = runTest {
         repository.createQuestion("Test?", LocalDate.of(2030, 1, 1), 0.7)
         api.createQuestionResult = "https://fatebook.io/q/test-question"  // no --id suffix

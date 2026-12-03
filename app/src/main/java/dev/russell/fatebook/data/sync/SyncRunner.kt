@@ -271,6 +271,8 @@ class SyncRunner @Inject constructor(
             dao.delete(mutation.id)
         }
         tempIdToRealId[mutation.questionLocalId] = serverId
+        // Screens still holding the temp id keep working through the repository.
+        repository.noteCreated(mutation.questionLocalId, serverId)
     }
 
     private fun remap(questionLocalId: String): String =

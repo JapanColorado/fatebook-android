@@ -54,6 +54,7 @@ import java.time.ZoneId
 import java.time.ZoneOffset
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.ConcurrentHashMap
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -94,6 +95,24 @@ class QuestionRepository @Inject constructor(
     @DefaultDispatcher private val defaultDispatcher: CoroutineDispatcher,
 ) {
     private var nextCursor: Int? = null
+
+    /**
+     * Temp ids (`local-…`) of questions this process has seen created on the
+     * server, mapped to their server ids. When the create syncs, the temp row is
+     * replaced by the server's, but a screen opened before that (the detail
+     * sheet, a notification) still holds the temp id; without this its next
+     * change would be written against a row that no longer exists and fail.
+     * In memory only: such a screen doesn't outlive the process either.
+     */
+    private val createdIds = ConcurrentHashMap<String, String>()
+
+    /** [SyncRunner] reports that the question known as [localId] is now [serverId]. */
+    fun noteCreated(localId: String, serverId: String) {
+        createdIds[localId] = serverId
+    }
+
+    /** The id [questionId] goes by now. */
+    private fun liveId(questionId: String): String = createdIds[questionId] ?: questionId
 
     private val tagsAdapter = moshi.adapter<List<String>>(
         Types.newParameterizedType(List::class.java, String::class.java),
@@ -163,8 +182,9 @@ class QuestionRepository @Inject constructor(
 
     /** One question by id, with its options joined — null if not cached. */
     suspend fun getQuestion(questionId: String): Question? {
-        val entity = dao.getById(questionId) ?: return null
-        return entity.toDomain(optionDao.getByQuestionId(questionId))
+        val id = liveId(questionId)
+        val entity = dao.getById(id) ?: return null
+        return entity.toDomain(optionDao.getByQuestionId(id))
     }
 
     fun observeResolved(): Flow<List<Question>> =
@@ -414,6 +434,7 @@ class QuestionRepository @Inject constructor(
             dao.deleteAll()
         }
         runCatching { dueNotifications.dismissAll() }
+        createdIds.clear()
         prefs.userId = null
         prefs.displayName = null
 
@@ -499,35 +520,37 @@ class QuestionRepository @Inject constructor(
      * latest forecast.
      */
     suspend fun addForecast(questionId: String, forecast: Double, optionId: String? = null) {
+        val id = liveId(questionId)
         val nowMs = System.currentTimeMillis()
         transactor.transact {
             if (optionId == null) {
-                dao.updateLatestForecast(questionId, forecast, nowMs)
+                dao.updateLatestForecast(id, forecast, nowMs)
             } else {
                 optionDao.updateLatestForecast(optionId, forecast, nowMs)
             }
             forecastDao.upsertAll(
                 listOf(
                     ForecastEntity(
-                        questionId = questionId,
+                        questionId = id,
                         forecast = forecast,
                         createdAtEpochMs = nowMs,
                         optionId = optionId,
                     ),
                 ),
             )
-            enqueuer.enqueueAddForecast(questionId, AddForecastPayload(forecast, optionId))
+            enqueuer.enqueueAddForecast(id, AddForecastPayload(forecast, optionId))
         }
         prefs.setLastPredictionDate(nowMs)
         syncScheduler.schedule()
     }
 
     suspend fun resolveQuestion(questionId: String, resolution: Resolution) {
+        val id = liveId(questionId)
         transactor.transact {
-            dao.updateResolution(questionId, resolution.apiValue, System.currentTimeMillis())
-            enqueuer.enqueueResolve(questionId, ResolvePayload(resolution.apiValue))
+            dao.updateResolution(id, resolution.apiValue, System.currentTimeMillis())
+            enqueuer.enqueueResolve(id, ResolvePayload(resolution.apiValue))
         }
-        retireDueNotification(questionId)
+        retireDueNotification(id)
         syncScheduler.schedule()
     }
 
@@ -549,8 +572,9 @@ class QuestionRepository @Inject constructor(
      * YES (an option won), NO (OTHER), or AMBIGUOUS.
      */
     suspend fun resolveMultipleChoice(questionId: String, resolution: String) {
+        val id = liveId(questionId)
         val nowMs = System.currentTimeMillis()
-        val options = optionDao.getByQuestionId(questionId)
+        val options = optionDao.getByQuestionId(id)
         val winner = options.firstOrNull { it.text == resolution }
         val parentResolution = when (resolution) {
             McResolution.AMBIGUOUS -> Resolution.AMBIGUOUS
@@ -565,16 +589,16 @@ class QuestionRepository @Inject constructor(
                     optionDao.updateResolution(option.id, optionResolution.apiValue, nowMs)
                 }
             }
-            dao.updateResolution(questionId, parentResolution.apiValue, nowMs)
+            dao.updateResolution(id, parentResolution.apiValue, nowMs)
             enqueuer.enqueueResolve(
-                questionId,
+                id,
                 ResolvePayload(
                     resolution = resolution,
                     questionType = "MULTIPLE_CHOICE",
                 ),
             )
         }
-        retireDueNotification(questionId)
+        retireDueNotification(id)
         syncScheduler.schedule()
     }
 
@@ -584,9 +608,10 @@ class QuestionRepository @Inject constructor(
      * resolved (YES if any option resolved YES, else NO).
      */
     suspend fun resolveOption(questionId: String, optionId: String, resolvedYes: Boolean) {
+        val id = liveId(questionId)
         val nowMs = System.currentTimeMillis()
         val resolution = if (resolvedYes) Resolution.YES else Resolution.NO
-        val options = optionDao.getByQuestionId(questionId)
+        val options = optionDao.getByQuestionId(id)
         val allResolvedAfter = options.all { it.id == optionId || it.resolution != null }
         val anyYesAfter = resolvedYes ||
             options.any { it.id != optionId && it.resolution == Resolution.YES.apiValue }
@@ -594,10 +619,10 @@ class QuestionRepository @Inject constructor(
             optionDao.updateResolution(optionId, resolution.apiValue, nowMs)
             if (allResolvedAfter) {
                 val parent = if (anyYesAfter) Resolution.YES else Resolution.NO
-                dao.updateResolution(questionId, parent.apiValue, nowMs)
+                dao.updateResolution(id, parent.apiValue, nowMs)
             }
             enqueuer.enqueueResolve(
-                questionId,
+                id,
                 ResolvePayload(
                     resolution = resolution.apiValue,
                     questionType = "MULTIPLE_CHOICE",
@@ -605,7 +630,7 @@ class QuestionRepository @Inject constructor(
                 ),
             )
         }
-        if (allResolvedAfter) retireDueNotification(questionId)
+        if (allResolvedAfter) retireDueNotification(id)
         syncScheduler.schedule()
     }
 
@@ -635,22 +660,23 @@ class QuestionRepository @Inject constructor(
         resolveBy: LocalDate? = null,
         notes: String? = null,
     ) {
+        val id = liveId(questionId)
         val resolveByMs = resolveBy?.atStartOfDay(ZoneOffset.UTC)?.toInstant()?.toEpochMilli()
         transactor.transact {
             dao.updateFields(
-                questionId = questionId,
+                questionId = id,
                 title = title,
                 resolveByEpochMs = resolveByMs,
                 notes = notes,
                 hasNotes = if (notes != null) 1 else 0,
             )
             enqueuer.enqueueEdit(
-                questionId,
+                id,
                 EditPayload(title = title, resolveByEpochMs = resolveByMs, notes = notes),
             )
         }
         // Pushed past today: no longer due.
-        if (resolveByMs != null && resolveByMs > todayUtcMs()) retireDueNotification(questionId)
+        if (resolveByMs != null && resolveByMs > todayUtcMs()) retireDueNotification(id)
         syncScheduler.schedule()
     }
 
@@ -661,27 +687,30 @@ class QuestionRepository @Inject constructor(
      * for it, never bother the server.
      */
     suspend fun deleteQuestion(questionId: String) {
-        val isLocal = questionId.startsWith(PendingMutationEntity.LOCAL_ID_PREFIX)
+        val id = liveId(questionId)
+        val isLocal = id.startsWith(PendingMutationEntity.LOCAL_ID_PREFIX)
         transactor.transact {
-            dao.deleteById(questionId)
+            dao.deleteById(id)
             if (isLocal) {
-                pendingDao.deleteByQuestion(questionId)
+                pendingDao.deleteByQuestion(id)
             } else {
-                enqueuer.enqueueDelete(questionId)
+                enqueuer.enqueueDelete(id)
             }
         }
-        retireDueNotification(questionId)
+        retireDueNotification(id)
         if (!isLocal) {
             syncScheduler.schedule()
         }
     }
 
     suspend fun getCommentsForQuestion(questionId: String): List<Comment> {
-        return commentDao.getByQuestionId(questionId).map { it.toDomain() }
+        val id = liveId(questionId)
+        return commentDao.getByQuestionId(id).map { it.toDomain() }
     }
 
     suspend fun getForecastsForQuestion(questionId: String): List<Forecast> {
-        return forecastDao.getByQuestionId(questionId).map {
+        val id = liveId(questionId)
+        return forecastDao.getByQuestionId(id).map {
             Forecast(
                 userId = it.userId ?: "",
                 forecast = it.forecast,
@@ -693,13 +722,14 @@ class QuestionRepository @Inject constructor(
     }
 
     suspend fun addComment(questionId: String, comment: String): Comment {
+        val id = liveId(questionId)
         val now = Instant.now()
         val nowMs = now.toEpochMilli()
         val userName = prefs.displayName
         val localCommentId = "local-comment-${UUID.randomUUID()}"
         val entity = CommentEntity(
             id = localCommentId,
-            questionId = questionId,
+            questionId = id,
             userId = "",
             userName = userName,
             comment = comment,
@@ -707,7 +737,7 @@ class QuestionRepository @Inject constructor(
         )
         transactor.transact {
             commentDao.insert(entity)
-            enqueuer.enqueueAddComment(questionId, AddCommentPayload(comment))
+            enqueuer.enqueueAddComment(id, AddCommentPayload(comment))
         }
         syncScheduler.schedule()
         return Comment(
@@ -724,10 +754,11 @@ class QuestionRepository @Inject constructor(
         sharedPublicly: Boolean,
         unlisted: Boolean,
     ) {
+        val id = liveId(questionId)
         transactor.transact {
-            dao.updateSharing(questionId, sharedPublicly, unlisted)
+            dao.updateSharing(id, sharedPublicly, unlisted)
             enqueuer.enqueueSetShared(
-                questionId,
+                id,
                 SetSharedPayload(sharedPublicly = sharedPublicly, unlisted = unlisted),
             )
         }

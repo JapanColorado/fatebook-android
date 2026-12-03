@@ -526,6 +526,54 @@ class QuestionRepositoryTest {
         assertThat(scheduleCallCount).isEqualTo(1)
     }
 
+    // --- a temp id that has since become a server id ---
+
+    /** What the sync does when a queued create lands: server row in, temp row out. */
+    private suspend fun createdOnServerAs(serverId: String, localId: String) {
+        dao.upsertAll(listOf(TestData.questionEntity(id = serverId)))
+        dao.deleteById(localId)
+        pendingDao.deleteByQuestion(localId)
+        repository.noteCreated(localId, serverId)
+    }
+
+    @Test
+    fun `a change made through a temp id after the create synced lands on the server row`() = runTest {
+        val localId = repository.createQuestion("Opened before sync", LocalDate.now().plusDays(3), 0.5)
+        createdOnServerAs("srv1", localId)
+
+        // The detail sheet was opened on the temp id and is still showing.
+        repository.addForecast(localId, 0.8)
+        repository.addComment(localId, "still here")
+
+        assertThat(dao.storedQuestions.single().id).isEqualTo("srv1")
+        assertThat(dao.storedQuestions.single().latestForecast).isEqualTo(0.8)
+        assertThat(forecastDao.storedForecasts.last().questionId).isEqualTo("srv1")
+        assertThat(commentDao.storedComments.single().questionId).isEqualTo("srv1")
+        assertThat(pendingDao.stored.map { it.questionLocalId }).containsExactly("srv1", "srv1")
+    }
+
+    @Test
+    fun `a question is still found by its temp id after the create synced`() = runTest {
+        val localId = repository.createQuestion("Opened before sync", LocalDate.now().plusDays(3), 0.5)
+        createdOnServerAs("srv1", localId)
+
+        assertThat(repository.getQuestion(localId)?.id).isEqualTo("srv1")
+    }
+
+    @Test
+    fun `deleting through a temp id after the create synced deletes the server question`() = runTest {
+        val localId = repository.createQuestion("Opened before sync", LocalDate.now().plusDays(3), 0.5)
+        createdOnServerAs("srv1", localId)
+
+        repository.deleteQuestion(localId)
+
+        assertThat(dao.storedQuestions).isEmpty()
+        // Not the "never reached the server" shortcut: the server has it now.
+        val queued = pendingDao.stored.single()
+        assertThat(queued.type).isEqualTo(PendingMutationEntity.TYPE_DELETE)
+        assertThat(queued.questionLocalId).isEqualTo("srv1")
+    }
+
     // --- adoptApiKey (a different key was accepted) ---
 
     /** A cache and a queue left behind by [user], whose id is in prefs. */

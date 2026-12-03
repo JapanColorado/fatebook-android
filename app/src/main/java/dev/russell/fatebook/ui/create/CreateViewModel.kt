@@ -11,7 +11,6 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onEach
@@ -61,11 +60,19 @@ class CreateViewModel @Inject constructor(
 
         // Keep the saved copy in step with the form. Only once something has
         // been changed: an untouched form should reopen with today's defaults.
+        // (Compared with the form as it is now rather than by skipping the first
+        // value, which may already be a changed one by the time this collects.)
+        val untouched = _state.value.formFields()
+        var touched = false
         _state
             .map { it.formFields() }
             .distinctUntilChanged()
-            .drop(1)
-            .onEach(::saveDraft)
+            .onEach { form ->
+                if (touched || form != untouched) {
+                    touched = true
+                    saveDraft(form)
+                }
+            }
             .launchIn(viewModelScope)
 
         templateRepository.observeTemplates()

@@ -31,7 +31,6 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.flowOn
@@ -297,15 +296,18 @@ class FeedViewModel @Inject constructor(
         // an edit or a comment in progress survives the process being killed in
         // the background. Slider drags don't change these fields and are skipped
         // by distinctUntilChanged.
+        // "No sheet open" is only written once a sheet has been open: at start
+        // it would erase the entry restoreDetailDraft() is about to use.
+        var sheetSeen = false
         _detail
             .map { DetailDraft.of(it) }
             .distinctUntilChanged()
-            .drop(1)
             .onEach { draft ->
-                if (draft == null) {
-                    savedStateHandle.remove<ArrayList<String?>>(KEY_DETAIL_DRAFT)
-                } else {
+                if (draft != null) {
+                    sheetSeen = true
                     savedStateHandle[KEY_DETAIL_DRAFT] = draft.toSaved()
+                } else if (sheetSeen) {
+                    savedStateHandle.remove<ArrayList<String?>>(KEY_DETAIL_DRAFT)
                 }
             }
             .launchIn(viewModelScope)

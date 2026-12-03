@@ -10,7 +10,10 @@ import dev.russell.fatebook.domain.model.QuestionTemplate
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.launchIn
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -37,21 +40,74 @@ data class CreateUiState(
 class CreateViewModel @Inject constructor(
     private val repository: QuestionRepository,
     private val templateRepository: TemplateRepository,
-    savedStateHandle: SavedStateHandle,
+    private val savedStateHandle: SavedStateHandle,
 ) : ViewModel() {
 
     private val _state = MutableStateFlow(CreateUiState())
     val state: StateFlow<CreateUiState> = _state.asStateFlow()
 
     init {
-        // Share-target flow: text shared from another app seeds the title.
-        savedStateHandle.get<String>("prefill")
-            ?.takeIf { it.isNotBlank() }
-            ?.let { prefill -> _state.value = _state.value.copy(title = prefill) }
+        val draft = restoreDraft()
+        if (draft != null) {
+            // The process was killed with a form in progress (the app was in the
+            // background): carry on from what had been entered.
+            _state.value = draft
+        } else {
+            // Share-target flow: text shared from another app seeds the title.
+            savedStateHandle.get<String>("prefill")
+                ?.takeIf { it.isNotBlank() }
+                ?.let { prefill -> _state.value = _state.value.copy(title = prefill) }
+        }
+
+        // Keep the saved copy in step with the form. Only once something has
+        // been changed: an untouched form should reopen with today's defaults.
+        _state
+            .map { it.formFields() }
+            .distinctUntilChanged()
+            .drop(1)
+            .onEach(::saveDraft)
+            .launchIn(viewModelScope)
 
         templateRepository.observeTemplates()
             .onEach { templates -> _state.update { it.copy(templates = templates) } }
             .launchIn(viewModelScope)
+    }
+
+    /** The part of the state the user typed, without flags and loaded data. */
+    private fun CreateUiState.formFields() = CreateUiState(
+        title = title,
+        resolveBy = resolveBy,
+        forecast = forecast,
+        tags = tags,
+        tagInput = tagInput,
+    )
+
+    private fun saveDraft(form: CreateUiState) {
+        savedStateHandle[KEY_TITLE] = form.title
+        savedStateHandle[KEY_RESOLVE_BY] = form.resolveBy.toEpochDay()
+        savedStateHandle[KEY_FORECAST] = form.forecast
+        savedStateHandle[KEY_TAGS] = ArrayList(form.tags)
+        savedStateHandle[KEY_TAG_INPUT] = form.tagInput
+    }
+
+    private fun restoreDraft(): CreateUiState? {
+        val title = savedStateHandle.get<String>(KEY_TITLE) ?: return null
+        val defaults = CreateUiState()
+        return defaults.copy(
+            title = title,
+            resolveBy = savedStateHandle.get<Long>(KEY_RESOLVE_BY)?.let(LocalDate::ofEpochDay) ?: defaults.resolveBy,
+            forecast = savedStateHandle.get<Float>(KEY_FORECAST) ?: defaults.forecast,
+            tags = savedStateHandle.get<ArrayList<String>>(KEY_TAGS).orEmpty(),
+            tagInput = savedStateHandle.get<String>(KEY_TAG_INPUT).orEmpty(),
+        )
+    }
+
+    private companion object {
+        const val KEY_TITLE = "draft_title"
+        const val KEY_RESOLVE_BY = "draft_resolve_by"
+        const val KEY_FORECAST = "draft_forecast"
+        const val KEY_TAGS = "draft_tags"
+        const val KEY_TAG_INPUT = "draft_tag_input"
     }
 
     // --- Templates ---

@@ -60,6 +60,48 @@ class CreateViewModelTest {
     }
 
     @Test
+    fun `a form in progress is restored after the process is killed`() = runTest {
+        val saved = SavedStateHandle()
+        val vm = createViewModel(saved)
+        vm.setTitle("Will the draft survive?")
+        vm.setResolveBy(LocalDate.of(2031, 5, 4))
+        vm.setForecast(0.82f)
+        vm.setTagInput("work")
+        vm.addTag()
+        vm.setTagInput("half-typ")
+        advanceUntilIdle()
+
+        // What Android hands back to a recreated ViewModel is the saved handle.
+        val restored = createViewModel(saved).state.value
+
+        assertThat(restored.title).isEqualTo("Will the draft survive?")
+        assertThat(restored.resolveBy).isEqualTo(LocalDate.of(2031, 5, 4))
+        assertThat(restored.forecast).isEqualTo(0.82f)
+        assertThat(restored.tags).containsExactly("work")
+        assertThat(restored.tagInput).isEqualTo("half-typ")
+        assertThat(restored.isSubmitting).isFalse()
+    }
+
+    @Test
+    fun `a restored draft wins over the shared text that opened the screen`() = runTest {
+        val saved = SavedStateHandle(mapOf("prefill" to "Shared headline"))
+        val vm = createViewModel(saved)
+        vm.setTitle("Shared headline, reworded")
+        advanceUntilIdle()
+
+        assertThat(createViewModel(saved).state.value.title).isEqualTo("Shared headline, reworded")
+    }
+
+    @Test
+    fun `an untouched form saves nothing, so it reopens with fresh defaults`() = runTest {
+        val saved = SavedStateHandle()
+        createViewModel(saved)
+        advanceUntilIdle()
+
+        assertThat(saved.keys()).isEmpty()
+    }
+
+    @Test
     fun `initial state has correct defaults`() {
         val vm = createViewModel()
         val state = vm.state.value

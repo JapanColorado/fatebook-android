@@ -11,6 +11,7 @@ import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import dagger.assisted.Assisted
 import dagger.assisted.AssistedInject
+import kotlinx.coroutines.CancellationException
 
 /**
  * WorkManager wrapper around [SyncRunner]. Triggered after every enqueue and on
@@ -33,9 +34,19 @@ class SyncWorker @AssistedInject constructor(
     override suspend fun doWork(): Result {
         // Before the queue is read: anything queued from here on asks for its own run.
         gate.onRunStarted()
-        return when (runner.run()) {
-            SyncRunner.Outcome.SUCCESS -> Result.success()
-            SyncRunner.Outcome.RETRY -> Result.retry()
+        return try {
+            when (runner.run()) {
+                SyncRunner.Outcome.SUCCESS -> Result.success()
+                SyncRunner.Outcome.RETRY -> Result.retry()
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            // An exception out of doWork is a FAILURE, and a failed run cancels
+            // the runs appended behind it, taking with them the sync a later
+            // change is counting on. Nothing here is beyond retrying (the runner
+            // already parks mutations the server rejects), so back off instead.
+            Result.retry()
         }
     }
 

@@ -6,6 +6,7 @@ import android.app.NotificationManager
 import androidx.hilt.work.HiltWorkerFactory
 import androidx.work.Configuration
 import dagger.hilt.android.HiltAndroidApp
+import dev.russell.fatebook.data.preferences.UserPreferences
 import dev.russell.fatebook.data.sync.SyncWorker
 import dev.russell.fatebook.notification.ReminderScheduler
 import kotlinx.coroutines.CoroutineScope
@@ -22,6 +23,9 @@ class FatebookApplication : Application(), Configuration.Provider {
     @Inject
     lateinit var reminderScheduler: ReminderScheduler
 
+    @Inject
+    lateinit var userPreferences: UserPreferences
+
     override val workManagerConfiguration: Configuration
         get() = Configuration.Builder()
             .setWorkerFactory(workerFactory)
@@ -29,6 +33,9 @@ class FatebookApplication : Application(), Configuration.Provider {
 
     override fun onCreate() {
         super.onCreate()
+        // First thing: the main thread will want the API key within a few
+        // frames, and opening the encrypted store is the slow part of that.
+        CoroutineScope(Dispatchers.IO).launch { runCatching { userPreferences.warmUp() } }
         createNotificationChannels()
         // Drain any mutations queued in a previous session. The worker has a
         // NetworkType.CONNECTED constraint, so it'll just wait if offline.

@@ -85,13 +85,55 @@ class UserPreferences @Inject constructor(
         get() = hasApiKeyLazy.value
 
     /**
+     * An encrypted string kept in memory after its first read. Every uncached
+     * read is a decrypt, and these are read on the main thread and, for the user
+     * id, once per cache change by the scoring pipeline.
+     */
+    private inner class CachedSecureString(private val key: String) {
+        private var loaded = false
+        private var cached: String? = null
+
+        @Synchronized
+        fun get(): String? {
+            if (!loaded) {
+                cached = encryptedPrefs.getString(key, null)
+                loaded = true
+            }
+            return cached
+        }
+
+        @Synchronized
+        fun set(value: String?) {
+            encryptedPrefs.edit().putString(key, value).apply()
+            cached = value
+            loaded = true
+        }
+    }
+
+    private val userIdValue = CachedSecureString(KEY_USER_ID)
+    private val displayNameValue = CachedSecureString(KEY_DISPLAY_NAME)
+
+    /**
      * The Fatebook user id we believe belongs to this API key. The public API
      * never states it; QuestionRepository infers it from the feed (the
      * forecaster seen on the most questions) and stores it here once.
      */
     var userId: String?
-        get() = encryptedPrefs.getString(KEY_USER_ID, null)
-        set(value) = encryptedPrefs.edit().putString(KEY_USER_ID, value).apply()
+        get() = userIdValue.get()
+        set(value) = userIdValue.set(value)
+
+    /**
+     * Open the encrypted store and read its values into memory. Called from a
+     * background thread at app start: creating the store (keystore + Tink) takes
+     * 100-400ms, and the first screen needs the key on the main thread to pick
+     * its start destination. Started early, most or all of that wait is over by
+     * the time the main thread asks.
+     */
+    fun warmUp() {
+        apiKey
+        userId
+        displayName
+    }
 
     // --- Notification settings (DataStore) ---
 
@@ -134,8 +176,8 @@ class UserPreferences @Inject constructor(
         }
 
     var displayName: String?
-        get() = encryptedPrefs.getString(KEY_DISPLAY_NAME, null)
-        set(value) = encryptedPrefs.edit().putString(KEY_DISPLAY_NAME, value).apply()
+        get() = displayNameValue.get()
+        set(value) = displayNameValue.set(value)
 
     suspend fun setNotificationsEnabled(enabled: Boolean) {
         context.dataStore.edit { it[NOTIFICATIONS_ENABLED] = enabled }

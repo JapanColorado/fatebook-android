@@ -170,6 +170,11 @@ class FakeQuestionDao : QuestionDao {
             .firstOrNull()
     }
 
+    override suspend fun findNonLocalByTitle(title: String): List<QuestionEntity> =
+        _questions.value
+            .filter { !it.id.startsWith("local-") && it.title == title }
+            .sortedByDescending { it.createdAtEpochMs }
+
     override suspend fun findByUrl(url: String): QuestionEntity? =
         _questions.value.firstOrNull { it.url == url }
 

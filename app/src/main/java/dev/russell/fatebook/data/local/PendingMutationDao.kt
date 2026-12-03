@@ -73,6 +73,10 @@ interface PendingMutationDao {
     @Query("UPDATE pending_mutations SET status = 'PENDING' WHERE status = 'IN_FLIGHT'")
     suspend fun resetInFlight()
 
+    /** Replace a queued row's payload (sync bookkeeping on a create, see CreateQuestionPayload). */
+    @Query("UPDATE pending_mutations SET payloadJson = :payloadJson WHERE id = :id")
+    suspend fun updatePayload(id: Long, payloadJson: String)
+
     @Query("DELETE FROM pending_mutations WHERE id = :id")
     suspend fun delete(id: Long)
 

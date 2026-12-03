@@ -249,37 +249,155 @@ class SyncRunnerTest {
         assertThat(questionDao.storedQuestions.map { it.id }).contains("server-fallback-id")
     }
 
+    /** Rewrite the queued create's bookkeeping, as an earlier attempt would have left it. */
+    private suspend fun markCreate(change: (CreateQuestionPayload) -> CreateQuestionPayload) {
+        val row = pendingDao.stored.first { it.type == PendingMutationEntity.TYPE_CREATE_QUESTION }
+        pendingDao.updatePayload(row.id, enqueuer.encodeCreate(change(enqueuer.decodeCreate(row.payloadJson))))
+    }
+
     @Test
-    fun `CREATE_QUESTION retry does not call api when server already has the question`() = runTest {
-        val localId = repository.createQuestion("Already there?", LocalDate.of(2030, 1, 1), 0.5)
-        // Pretend the server-side row is already present in cache from a previous attempt.
+    fun `a second question with the same title is created, not merged into the first`() = runTest {
+        // The user already has "Same?" on the server and deliberately enters it again.
         questionDao.upsertAll(
             listOf(
                 TestData.questionEntity(
-                    id = "previously-created-server-id",
-                    title = "Already there?",
+                    id = "first",
+                    title = "Same?",
                     createdAtEpochMs = System.currentTimeMillis(),
-                )
-            )
+                ),
+            ),
         )
-        // The post-drain refresh would otherwise prune the cache; make the API
-        // echo the same row back so it survives.
+        val localId = repository.createQuestion("Same?", LocalDate.of(2030, 1, 1), 0.5)
+        api.createQuestionResult = "https://fatebook.io/q/same--cmsecond0001"
         api.getQuestionsResponse = {
             TestData.questionsResponse(
                 items = listOf(
-                    TestData.questionDto(
-                        id = "previously-created-server-id",
-                        title = "Already there?",
-                    ),
+                    TestData.questionDto(id = "first", title = "Same?"),
+                    TestData.questionDto(id = "cmsecond0001", title = "Same?"),
                 ),
             )
         }
 
         runner.run()
 
-        // No duplicate api.createQuestion call — we skipped via the preExisting check.
+        assertThat(api.createQuestionCalls).hasSize(1)
+        assertThat(questionDao.storedQuestions.map { it.id }).containsExactly("first", "cmsecond0001")
+        assertThat(questionDao.storedQuestions.map { it.id }).doesNotContain(localId)
+        assertThat(pendingDao.stored).isEmpty()
+    }
+
+    @Test
+    fun `two same-titled questions queued together are both created`() = runTest {
+        repository.createQuestion("Twice?", LocalDate.of(2030, 1, 1), 0.5)
+        repository.createQuestion("Twice?", LocalDate.of(2030, 1, 1), 0.6)
+        // No id in the URL, so each create has to be matched to its row by title.
+        api.createQuestionResult = "https://fatebook.io/q/twice"
+        api.getQuestionsResponse = {
+            val made = api.createQuestionCalls.size
+            TestData.questionsResponse(
+                items = (1..made).map {
+                    TestData.questionDto(id = "server-$it", title = "Twice?", url = "https://fatebook.io/q/s$it")
+                },
+            )
+        }
+
+        runner.run()
+
+        assertThat(api.createQuestionCalls).hasSize(2)
+        assertThat(questionDao.storedQuestions.map { it.id }).containsExactly("server-1", "server-2")
+        assertThat(pendingDao.stored).isEmpty()
+    }
+
+    @Test
+    fun `a create whose reply was lost is not sent again`() = runTest {
+        val localId = repository.createQuestion("Lost reply?", LocalDate.of(2030, 1, 1), 0.5)
+        // First run: the request reaches the server, the reply does not come back.
+        api.createQuestionError = IOException("connection reset")
+        assertThat(runner.run()).isEqualTo(SyncRunner.Outcome.RETRY)
+        assertThat(api.createQuestionCalls).hasSize(1)
+
+        // Second run: the server has the question from that first send.
+        api.createQuestionError = null
+        api.getQuestionsResponse = {
+            TestData.questionsResponse(items = listOf(TestData.questionDto(id = "made-first-time", title = "Lost reply?")))
+        }
+        assertThat(runner.run()).isEqualTo(SyncRunner.Outcome.SUCCESS)
+
+        assertThat(api.createQuestionCalls).hasSize(1)
+        assertThat(questionDao.storedQuestions.map { it.id }).containsExactly("made-first-time")
+        assertThat(questionDao.storedQuestions.map { it.id }).doesNotContain(localId)
+        assertThat(pendingDao.stored).isEmpty()
+    }
+
+    @Test
+    fun `a create that never reached the server is sent on the retry`() = runTest {
+        repository.createQuestion("Never arrived?", LocalDate.of(2030, 1, 1), 0.5)
+        // An earlier attempt started, but nothing with this title exists on the server.
+        markCreate { it.copy(knownSameTitleIds = emptyList()) }
+        api.createQuestionResult = "https://fatebook.io/q/never-arrived--cmarrived0001"
+        api.getQuestionsResponse = {
+            TestData.questionsResponse(
+                items = if (api.createQuestionCalls.isEmpty()) emptyList()
+                else listOf(TestData.questionDto(id = "cmarrived0001", title = "Never arrived?")),
+            )
+        }
+
+        runner.run()
+
+        assertThat(api.createQuestionCalls).hasSize(1)
+        assertThat(questionDao.storedQuestions.map { it.id }).containsExactly("cmarrived0001")
+        assertThat(pendingDao.stored).isEmpty()
+    }
+
+    @Test
+    fun `retrying a create that was sent but never matched does not send it again`() = runTest {
+        repository.createQuestion("Lonely?", LocalDate.of(2030, 1, 1), 0.5)
+        // The send works, but the refresh that should show the new row comes back empty.
+        api.createQuestionResult = "https://fatebook.io/q/lonely--cmlonely00001"
+        api.getQuestionsResponse = { TestData.questionsResponse(items = emptyList()) }
+        runner.run()
+        assertThat(pendingDao.stored.single().status).isEqualTo(PendingMutationEntity.STATUS_ERRORED)
+
+        // The user taps Retry; this time the row is there.
+        pendingDao.retryAllErrored()
+        api.getQuestionsResponse = {
+            TestData.questionsResponse(items = listOf(TestData.questionDto(id = "cmlonely00001", title = "Lonely?")))
+        }
+        runner.run()
+
+        assertThat(api.createQuestionCalls).hasSize(1)
+        assertThat(questionDao.storedQuestions.map { it.id }).containsExactly("cmlonely00001")
+        assertThat(pendingDao.stored).isEmpty()
+    }
+
+    @Test
+    fun `a create queued and tried by an older version still matches by title and time`() = runTest {
+        val localId = repository.createQuestion("Already there?", LocalDate.of(2030, 1, 1), 0.5)
+        // An older version tried this once (attemptCount) and recorded nothing in the payload.
+        val row = pendingDao.stored.single()
+        pendingDao.markPendingAfterAttempt(row.id, "HTTP 500")
+        questionDao.upsertAll(
+            listOf(
+                TestData.questionEntity(
+                    id = "previously-created-server-id",
+                    title = "Already there?",
+                    createdAtEpochMs = System.currentTimeMillis(),
+                ),
+            ),
+        )
+        // The post-drain refresh would otherwise prune the cache; make the API
+        // echo the same row back so it survives.
+        api.getQuestionsResponse = {
+            TestData.questionsResponse(
+                items = listOf(
+                    TestData.questionDto(id = "previously-created-server-id", title = "Already there?"),
+                ),
+            )
+        }
+
+        runner.run()
+
         assertThat(api.createQuestionCalls).isEmpty()
-        // Local row gone, server row remains, mutation gone.
         assertThat(questionDao.storedQuestions.map { it.id })
             .containsExactly("previously-created-server-id")
         assertThat(questionDao.storedQuestions.map { it.id }).doesNotContain(localId)

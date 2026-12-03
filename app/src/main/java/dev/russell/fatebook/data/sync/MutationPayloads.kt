@@ -15,6 +15,19 @@ data class CreateQuestionPayload(
     val forecast: Double,
     val notes: String?,
     val tags: List<String> = emptyList(),
+    /**
+     * Sync bookkeeping, written back into the queued row as the create is sent
+     * so that a retry can tell what an earlier attempt did.
+     *
+     * [knownSameTitleIds]: server questions that already had this title when the
+     * create was first sent (null until then). A question with the same title
+     * that shows up later and isn't in this list was made by a send whose reply
+     * never arrived; one that is in the list is a different question the user
+     * also wants.
+     */
+    val knownSameTitleIds: List<String>? = null,
+    /** The URL the API returned once the create went through (null until then). */
+    val serverUrl: String? = null,
 )
 
 @JsonClass(generateAdapter = true)

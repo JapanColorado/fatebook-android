@@ -649,13 +649,22 @@ class QuestionRepository @Inject constructor(
         if (!mutation.questionLocalId.startsWith(PendingMutationEntity.LOCAL_ID_PREFIX)) return
 
         val payload = enqueuer.decodeCreate(mutation.payloadJson)
-        // 24h window for recovery — the user might be discarding hours after the failure.
-        val serverCopy = dao.findCreatedNear(
-            title = payload.title,
-            aroundEpochMs = mutation.createdAtEpochMs,
-            windowMs = 24L * 60 * 60 * 1000,
-        )
-        if (serverCopy != null) {
+        val known = payload.knownSameTitleIds
+        val serverHasCopy = when {
+            // The send went through; only matching up the new row failed.
+            payload.serverUrl != null -> true
+            // Sent, outcome unknown: a same-titled question that wasn't there
+            // before the send is this one. Older same-titled questions are not.
+            known != null -> dao.findNonLocalByTitle(payload.title).any { it.id !in known }
+            // Queued by a version that kept no record of the send. 24h window —
+            // the user might be discarding hours after the failure.
+            else -> dao.findCreatedNear(
+                title = payload.title,
+                aroundEpochMs = mutation.createdAtEpochMs,
+                windowMs = 24L * 60 * 60 * 1000,
+            ) != null
+        }
+        if (serverHasCopy) {
             dao.deleteById(mutation.questionLocalId)
         }
     }

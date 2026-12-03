@@ -81,6 +81,12 @@ class FakePendingMutationDao : PendingMutationDao {
         }
     }
 
+    override suspend fun updatePayload(id: Long, payloadJson: String) {
+        _rows.value = _rows.value.map {
+            if (it.id == id) it.copy(payloadJson = payloadJson) else it
+        }
+    }
+
     override suspend fun delete(id: Long) {
         _rows.value = _rows.value.filter { it.id != id }
     }

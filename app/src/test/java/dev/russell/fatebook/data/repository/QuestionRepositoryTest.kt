@@ -627,6 +627,43 @@ class QuestionRepositoryTest {
     }
 
     @Test
+    fun `discardErroredMutation of CREATE keeps the local row when only an older same-titled question exists`() = runTest {
+        dao.upsertAll(listOf(TestData.questionEntity(id = "older", title = "Again?")))
+        val localId = repository.createQuestion("Again?", LocalDate.of(2030, 1, 1), 0.5)
+        val mutation = pendingDao.stored.single()
+        // The create was sent once; "older" already existed then.
+        pendingDao.updatePayload(
+            mutation.id,
+            enqueuer.encodeCreate(
+                enqueuer.decodeCreate(mutation.payloadJson).copy(knownSameTitleIds = listOf("older")),
+            ),
+        )
+        pendingDao.markErrored(mutation.id, "HTTP 500")
+
+        repository.discardErroredMutation(mutation.id)
+
+        assertThat(dao.storedQuestions.map { it.id }).containsExactly("older", localId)
+    }
+
+    @Test
+    fun `discardErroredMutation of CREATE drops the local row once the send is known to have worked`() = runTest {
+        val localId = repository.createQuestion("Sent?", LocalDate.of(2030, 1, 1), 0.5)
+        val mutation = pendingDao.stored.single()
+        pendingDao.updatePayload(
+            mutation.id,
+            enqueuer.encodeCreate(
+                enqueuer.decodeCreate(mutation.payloadJson)
+                    .copy(knownSameTitleIds = emptyList(), serverUrl = "https://fatebook.io/q/sent--cmsent000001"),
+            ),
+        )
+        pendingDao.markErrored(mutation.id, "no server row matched")
+
+        repository.discardErroredMutation(mutation.id)
+
+        assertThat(dao.storedQuestions.map { it.id }).doesNotContain(localId)
+    }
+
+    @Test
     fun `retryAllErroredMutations clears errored rows and schedules sync`() = runTest {
         // Manually insert an errored mutation
         pendingDao.insert(

@@ -107,6 +107,7 @@ class MutationEnqueuer @Inject constructor(
     )
 
     fun decodeCreate(json: String): CreateQuestionPayload = createAdapter.fromJson(json)!!
+    fun encodeCreate(payload: CreateQuestionPayload): String = createAdapter.toJson(payload)
     fun decodeForecast(json: String): AddForecastPayload = forecastAdapter.fromJson(json)!!
     fun decodeResolve(json: String): ResolvePayload = resolveAdapter.fromJson(json)!!
     fun decodeEdit(json: String): EditPayload = editAdapter.fromJson(json)!!

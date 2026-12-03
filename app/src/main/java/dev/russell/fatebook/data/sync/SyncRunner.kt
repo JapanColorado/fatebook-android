@@ -3,6 +3,7 @@ package dev.russell.fatebook.data.sync
 import dev.russell.fatebook.data.local.PendingMutationDao
 import dev.russell.fatebook.data.local.PendingMutationEntity
 import dev.russell.fatebook.data.local.QuestionDao
+import dev.russell.fatebook.data.local.QuestionEntity
 import dev.russell.fatebook.data.local.Transactor
 import dev.russell.fatebook.data.preferences.UserPreferences
 import dev.russell.fatebook.data.remote.FatebookApi
@@ -142,45 +143,77 @@ class SyncRunner @Inject constructor(
         return drainedAny
     }
 
+    /**
+     * Send a queued create, then swap the local row for the server's.
+     *
+     * A create must reach the server exactly once, but a send can succeed
+     * without us ever seeing the reply, and the step after a successful send
+     * (finding the new row) can fail on its own. So progress is written back
+     * into the queued row as it happens (see [CreateQuestionPayload]) and a retry
+     * picks up from there instead of sending again.
+     *
+     * What does NOT count as "already sent" is another question that merely has
+     * the same title: two predictions the user entered separately must both
+     * exist.
+     */
     private suspend fun syncCreate(mutation: PendingMutationEntity) {
-        val payload = enqueuer.decodeCreate(mutation.payloadJson)
+        var payload = enqueuer.decodeCreate(mutation.payloadJson)
+        // Server rows other creates in this run have already been matched to.
+        val claimed = tempIdToRealId.values.toSet()
+        var realRow: QuestionEntity? = null
 
-        // Defend against duplicating server-side: if a previous attempt of this
-        // mutation already created the question on the server (e.g. UNIQUE
-        // constraint failure during reconciliation, then user tapped Retry),
-        // skip the API call and reconcile against the existing server row.
-        val preExisting = questionDao.findCreatedNear(
-            title = payload.title,
-            aroundEpochMs = mutation.createdAtEpochMs,
-            windowMs = CREATE_MATCH_WINDOW_MS,
-        )
+        if (payload.serverUrl == null) {
+            val known = payload.knownSameTitleIds
+            if (known != null) {
+                // Sent before, outcome unknown. If that send landed, the server
+                // now has a question with this title that wasn't there before.
+                repository.refresh()
+                realRow = questionDao.findNonLocalByTitle(payload.title)
+                    .firstOrNull { it.id !in known && it.id !in claimed }
+            } else if (mutation.attemptCount > 0) {
+                // Queued and tried by a version that kept no record of the send:
+                // fall back to its title-and-time match.
+                realRow = questionDao.findCreatedNear(
+                    title = payload.title,
+                    aroundEpochMs = mutation.createdAtEpochMs,
+                    windowMs = CREATE_MATCH_WINDOW_MS,
+                )
+            }
+            if (realRow == null) {
+                if (known == null) {
+                    payload = payload.copy(
+                        knownSameTitleIds = questionDao.findNonLocalByTitle(payload.title).map { it.id },
+                    )
+                    dao.updatePayload(mutation.id, enqueuer.encodeCreate(payload))
+                }
+                val url = api.createQuestion(
+                    payload.title,
+                    payload.resolveByEpochMs.toIsoLocalDate(),
+                    payload.forecast,
+                    payload.tags.takeIf { it.isNotEmpty() },
+                )
+                payload = payload.copy(serverUrl = url)
+                dao.updatePayload(mutation.id, enqueuer.encodeCreate(payload))
+            }
+        }
 
-        val realRow: dev.russell.fatebook.data.local.QuestionEntity = if (preExisting != null) {
-            preExisting
-        } else {
-            val url = api.createQuestion(
-                payload.title,
-                payload.resolveByEpochMs.toIsoLocalDate(),
-                payload.forecast,
-                payload.tags.takeIf { it.isNotEmpty() },
-            )
+        if (realRow == null) {
+            val url = payload.serverUrl!!
             repository.refresh()
 
             // Find the server row through tiered fallbacks. Url-id parsing is the
             // most reliable; everything below it is a defensive backup in case the
             // URL format ever changes.
             val parsedId = extractServerIdFromUrl(url)
-            (parsedId?.let { questionDao.getById(it) })
+            val known = payload.knownSameTitleIds.orEmpty()
+            realRow = (parsedId?.let { questionDao.getById(it) })
                 ?: questionDao.findByUrl(url.trim().removeSuffix("/"))
-                ?: questionDao.findCreatedNear(
-                    title = payload.title,
-                    aroundEpochMs = mutation.createdAtEpochMs,
-                    windowMs = CREATE_MATCH_WINDOW_MS,
-                )
+                ?: questionDao.findNonLocalByTitle(payload.title)
+                    .firstOrNull { it.id !in known && it.id !in claimed }
                 ?: questionDao.findMostRecentNonLocalNear(
                     aroundEpochMs = mutation.createdAtEpochMs,
                     windowMs = CREATE_MATCH_WINDOW_MS,
-                )
+                )?.takeIf { it.id !in claimed }
                 ?: run {
                     val recent = questionDao.recentNonLocal(5).joinToString { "${it.id}|${it.url}" }
                     throw IllegalStateException(
@@ -189,6 +222,7 @@ class SyncRunner @Inject constructor(
                     )
                 }
         }
+        val serverId = realRow.id
 
         // The server row is already in the cache from refresh(). Drop the local-id
         // row (FK CASCADE removes its child forecasts/comments) and remap any
@@ -201,10 +235,10 @@ class SyncRunner @Inject constructor(
         // next (now retargeted to the server id) and push the data server-side.
         transactor.transact {
             questionDao.deleteById(mutation.questionLocalId)
-            dao.rewriteQuestionId(mutation.questionLocalId, realRow.id)
+            dao.rewriteQuestionId(mutation.questionLocalId, serverId)
             dao.delete(mutation.id)
         }
-        tempIdToRealId[mutation.questionLocalId] = realRow.id
+        tempIdToRealId[mutation.questionLocalId] = serverId
     }
 
     private fun remap(questionLocalId: String): String =

@@ -10,6 +10,8 @@ class FakeFatebookApi : FatebookApi {
         TestData.questionsResponse()
     }
     var createQuestionResult: String = "https://fatebook.io/q/new"
+    /** Thrown after the call is recorded: the request "arrived" but the reply didn't. */
+    var createQuestionError: Exception? = null
     var resolveQuestionError: Exception? = null
     var addForecastError: Exception? = null
     var validateApiKeyError: Exception? = null
@@ -83,6 +85,7 @@ class FakeFatebookApi : FatebookApi {
         tags: List<String>?,
     ): String {
         createQuestionCalls.add(CreateQuestionCall(title, resolveBy, forecast, tags))
+        createQuestionError?.let { throw it }
         return createQuestionResult
     }
 

@@ -112,6 +112,16 @@ interface QuestionDao {
         windowMs: Long,
     ): QuestionEntity?
 
+    /** Every synced (non-local) question with exactly this title, newest first. */
+    @Query(
+        """
+        SELECT * FROM questions
+        WHERE id NOT LIKE 'local-%' AND title = :title
+        ORDER BY createdAtEpochMs DESC
+        """
+    )
+    suspend fun findNonLocalByTitle(title: String): List<QuestionEntity>
+
     /** Exact-URL lookup. Used as a fallback when URL-id parsing fails. */
     @Query("SELECT * FROM questions WHERE url = :url LIMIT 1")
     suspend fun findByUrl(url: String): QuestionEntity?

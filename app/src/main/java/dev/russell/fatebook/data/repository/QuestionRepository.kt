@@ -94,6 +94,9 @@ class QuestionRepository @Inject constructor(
     moshi: Moshi,
     @DefaultDispatcher private val defaultDispatcher: CoroutineDispatcher,
 ) {
+    // Written by whichever thread finishes a fetch (the feed on Main, SyncWorker
+    // on a worker thread) and read from Main by hasMore()/loadMore().
+    @Volatile
     private var nextCursor: Int? = null
 
     /**

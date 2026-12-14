@@ -13,16 +13,15 @@ An unofficial Android client for [Fatebook](https://fatebook.io), the prediction
 
 ## Features
 
-- **Question feed** — filterable list (Active / Ready to Resolve / Resolved) with pull-to-refresh, search, shimmer loading, and infinite-scroll pagination
-- **Quick create** — title, resolve-by date picker, probability slider with quick-set chips (10/25/50/75/90%)
-- **Question detail sheet** — tap any card to view details, forecast, resolution, and comments. Includes edit, delete, share, open-in-browser, and public/private visibility toggle
-- **Resolve flow** — YES / NO / Ambiguous buttons for questions past their resolve date
-- **Update forecasts** — slider in the detail sheet to revise your probability on active questions
-- **Comments** — view and add comments on any question, synced from the API and persisted in Room
-- **Analytics** — total forecasts, Brier score, prediction streak, calibration chart, and an 11-week activity heatmap
-- **Notifications** — two independent channels: a daily reminder (always fires) and a ready-to-resolve alert (fires when overdue questions exist)
-- **Offline-first** — Room cache shows questions immediately; background API sync
-- **Material You** — dynamic color theming on Android 12+, dark mode support
+- **Question feed** — Open / Due / Soon / Resolved filters, tag filter, search (titles, notes, tags, options and comments), sort, pull-to-refresh and infinite scroll. Swipe a due row to resolve or snooze it, with undo
+- **Quick create** — title, resolve-by date with one-tap presets, a probability ruler with quick-set values and ±1-bit keys, tags and reusable templates. Also reachable from the share sheet, launcher shortcuts and the home-screen widget
+- **Question detail sheet** — forecast history, comments, edit, delete, share, open in browser and Private / Unlisted / Public visibility
+- **Resolve and update** — YES / NO / Ambiguous for binary questions; per-option forecasts and resolution for multiple-choice questions (created on the website)
+- **Analytics** — Brier score computed the same way as fatebook.io, calibration chart, score over time, Brier by tag, streak and an 11-week activity heatmap
+- **Notifications** — a daily reminder (skipped if you already predicted that day), ready-to-resolve alerts with YES / NO / +1 week actions, and a resolving-soon digest, each with its own toggle
+- **Home-screen widget** — ready-to-resolve count and quick create
+- **Offline-first** — the cache shows questions at once, and every change is applied locally and queued until there is a connection
+- **Light and dark themes** following the system setting
 
 <table>
   <tr>
@@ -36,7 +35,7 @@ An unofficial Android client for [Fatebook](https://fatebook.io), the prediction
 
 1. Add `https://github.com/JapanColorado/fatebook-android` in [Obtainium](https://github.com/ImranR98/Obtainium) to install it and get updates automatically (every push to `main` that passes CI publishes a signed release), or download the APK from [GitHub Releases](https://github.com/JapanColorado/fatebook-android/releases/latest) and open it on your device
 2. Get your API key at [fatebook.io/api-setup](https://fatebook.io/api-setup)
-3. Open the app → Settings → paste the key → Save & Connect
+3. Open the app and paste the key when onboarding asks for it
 
 ## Building
 
@@ -67,19 +66,10 @@ pixi run test-all               # Unit tests + screenshot verify
 pixi run test-screenshot-record # Regenerate Paparazzi golden images
 pixi run test-screenshot-verify # Verify against golden images
 pixi run lint                   # Lint checks
+pixi run check                  # Lint + unit + screenshot tests (what CI runs)
 ```
 
 Unit tests use JUnit + MockK + Turbine + Truth. Screenshot tests use [Paparazzi](https://github.com/cashapp/paparazzi) to render Compose UI on JVM — no emulator needed.
-
-## Architecture
-
-MVVM + Repository pattern, offline-first.
-
-```
-Fatebook REST API → FatebookApi (Retrofit) → QuestionRepository → Room DB
-                                                                 ↕
-                                                              ViewModels → Compose UI
-```
 
 ## Tech Stack
 

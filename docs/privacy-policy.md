@@ -29,4 +29,4 @@ Uninstalling the app removes all locally stored data, including your API key and
 
 ## Contact
 
-If you have questions about this privacy policy, please open an issue on the [GitHub repository](https://github.com/japancolorado/FatebookApp).
+If you have questions about this privacy policy, please open an issue on the [GitHub repository](https://github.com/JapanColorado/fatebook-android).

@@ -1,38 +1,14 @@
 # CLAUDE.md
 
-This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
-
 Fatebook (`dev.russell.fatebook`): an unofficial personal Android client for [fatebook.io](https://fatebook.io) prediction tracking.
 
 ## Commands
 
-All commands go through pixi (which provides the JDK — the system only has a JRE):
+All builds go through pixi (it provides the JDK; the system only has a JRE, so a bare `./gradlew` fails). Tasks and descriptions are in `pixi.toml`: `build`/`install`/`run` (release) and their `-debug` variants (appId `dev.russell.fatebook.debug`), `test`, `test-screenshot-record`/`-verify`, `lint`, `check` (what CI runs), `logs`. For anything else: `pixi run ./gradlew <task>`.
 
-```bash
-pixi run build                  # ./gradlew assembleRelease (day-to-day build)
-pixi run install                # release build + install on the connected device (the default install)
-pixi run run                    # install + launch
-pixi run build-debug            # ./gradlew assembleDebug (appId dev.russell.fatebook.debug, installs alongside release)
-pixi run install-debug          # debug build + install (debugger/layout-inspector sessions)
-pixi run run-debug              # debug install + launch
-pixi run clean                  # ./gradlew clean
-pixi run test                   # ./gradlew testDebugUnitTest
-pixi run test-screenshot-record # ./gradlew recordPaparazziDebug (regenerate goldens)
-pixi run test-screenshot-verify # ./gradlew verifyPaparazziDebug (compare vs goldens)
-pixi run test-all               # unit tests + screenshot verify
-pixi run lint                   # ./gradlew lintDebug
-pixi run logs                   # logcat for the running release app
-```
+Release builds are signed from a gitignored `keystore.properties` (`storeFile`, `storePassword`, `keyAlias`, `keyPassword`) if present, else with the debug key; CI writes one from repo secrets. Releases are tagged `v<versionName>`; the release/versioning rules are in `~/Projects/Android-Apps/CLAUDE.md`.
 
-Release builds are signed from a gitignored `keystore.properties` (`storeFile`, `storePassword`, `keyAlias`, `keyPassword`) if present, else with the debug key. `app/src/debug/res/xml/shortcuts.xml` duplicates the main shortcuts with the `.debug` targetPackage; keep the two in sync.
-
-Do NOT run `./gradlew` directly — it will fail because the system JDK is incomplete. Always use `pixi run`.
-
-Android SDK location: `~/Android/Sdk` (user-writable; Gradle auto-downloads missing packages — the Debian SDK at `/usr/lib/android-sdk` lacks platforms and is not used)
-
-## Releases
-
-Every push to `main` that passes `.github/workflows/ci.yml` (the same checks as `pixi run check`) publishes a signed APK as a GitHub release tagged `v<versionName>`. Obtainium on the phone installs it. Pushes that touch only docs don't release. `versionCode` is the commit count and `versionName` is `<base>.<count>`: bump the base in `app/build.gradle.kts` by hand, never hard-code `versionCode`, and never rewrite `main`'s history. CI signs with the keystore in the repo secrets, which must stay the key the installed app was signed with (the workflow's `EXPECTED_CERT_SHA256` enforces this). The shared change → emulator → push loop is in `~/Projects/Android-Apps/CLAUDE.md`.
+`app/src/debug/res/xml/shortcuts.xml` duplicates the main shortcuts with the `.debug` targetPackage; keep the two in sync.
 
 ## Architecture
 
@@ -86,68 +62,31 @@ Fatebook REST API → FatebookApi (Retrofit) → QuestionRepository → Room DB
 
 **Screen composable pattern**: Each screen has a connected wrapper (calls `hiltViewModel()`) and a stateless `*Content` composable (takes state + callbacks). The `*Content` versions are what Paparazzi renders. Example: `FeedScreen` → `FeedScreenContent`.
 
-**CI**: `.github/workflows/ci.yml` runs lint, unit tests and screenshot verification on every push and PR. On `main` it then publishes the signed release (see Releases above).
-
-**Test fakes** (in `app/src/test/.../testutil/`):
-- `FakeFatebookApi` — implements `FatebookApi` interface, records calls
-- `FakeQuestionDao` — in-memory DAO using `MutableStateFlow`
-- `FakeForecastDao` — in-memory forecast DAO
-- `FakeCommentDao` — in-memory comment DAO
-- `FakeOptionDao` — in-memory MC-option DAO
-- `FakePendingMutationDao` — in-memory pending-mutation queue (its `delete` fails in a cancelled coroutine, as Room's does)
-- `FakeDueNotifications` — records which question notifications the repository retired (`NoDueNotifications` where that doesn't matter)
-- `FakeTemplateDao` — in-memory template store
+**Test fakes** (`app/src/test/.../testutil/`): in-memory `Fake*Dao`s, `FakeFatebookApi` (records calls) and `FakeDueNotifications`. `FakePendingMutationDao.delete` fails in a cancelled coroutine, as Room's does. Other test seams:
 - `UserPreferences` is mocked with MockK (concrete class with Android deps); stub `feedSort`/`fullHistorySynced`/`notificationToggles`/`lastPredictionDateEpochMs` flows or ViewModel/repository/worker pipelines stall
 - `QuestionCard`, `FeedScreenContent` and `CreateScreenContent` take a `today: LocalDate` param (default `LocalDate.now()`) so goldens are deterministic — pass a fixed date in Paparazzi tests
 - `Transactor` is the abstraction that wraps `RoomDatabase.withTransaction` in production; in tests, pass `Transactor { block -> block() }` to run the block inline.
 - `SyncScheduler` is a `fun interface` over `SyncWorker.enqueue(context, APPEND_OR_REPLACE)` so tests can substitute a no-op or counting fake without standing up WorkManager.
 - `SyncRunner` is the pure-Kotlin core of `SyncWorker`. Tests exercise it directly (`SyncRunnerTest`) — the worker class itself is a thin wrapper. Its `WidgetRefresher` param takes a counting lambda in tests.
 
-## Package Structure
+## Behaviour notes
 
-```
-dev.russell.fatebook/
-├── data/remote/         # Retrofit API interface, interceptor, DTOs
-├── data/local/          # Room databases (FatebookDatabase cache, TemplateDatabase), DAOs (QuestionDao, ForecastDao, CommentDao, OptionDao, PendingMutationDao, TemplateDao), entities
-├── data/preferences/    # EncryptedSharedPrefs + DataStore
-├── data/repository/     # QuestionRepository (offline-first, optimistic writes), TemplateRepository, ApiKeyConnector
-├── data/sync/           # SyncWorker, SyncRunner, MutationEnqueuer, payloads, SyncScheduler
-├── data/network/        # NetworkMonitor (ConnectivityManager → StateFlow<Boolean>)
-├── domain/model/        # Question, QuestionOption, QuestionType, Visibility, Forecast, Comment, Resolution, QuestionTemplate
-├── ui/theme/            # Material3 theme, colors, typography
-├── ui/components/       # LedgerPrimitives, QuestionCard, ProbabilitySlider, DatePickerField, ForecastSparkline (+ SparklineMath), ReminderTimeDialog, NotificationPermission, ShimmerQuestionCard, ErrorBanner, OfflineBanner, SyncIssuesBanner, SyncErrorsSheet
-├── ui/onboarding/       # OnboardingScreen + OnboardingScreenContent + OnboardingViewModel (3-page pager)
-├── ui/feed/             # FeedScreen + FeedScreenContent + FeedViewModel + QuestionSearch + DueRow
-├── ui/create/           # CreateScreen + CreateScreenContent + CreateViewModel
-├── ui/analytics/        # AnalyticsScreen + AnalyticsScreenContent + AnalyticsViewModel
-├── ui/detail/           # Question detail bottom sheet (includes resolve flow)
-├── ui/settings/         # SettingsScreen + SettingsScreenContent + SettingsViewModel
-├── notification/        # Daily reminder (ReminderAlarmReceiver, ReminderTick, ReminderPolicy, Scheduler, Helper, ResolveActionReceiver)
-├── widget/              # Glance home-screen widget (FatebookWidget, Receiver, WidgetRefresher)
-├── navigation/          # Routes, NavGraph, LedgerBottomBar
-└── di/                  # Hilt modules (Network, Database, Dispatchers)
-```
+The user-facing feature list is in `README.md`. What follows is what the code doesn't make obvious.
 
-## What's Implemented
-
-- **Onboarding**: Keyless launches start on a 3-page `HorizontalPager` (swiping disabled, driven by `OnboardingUiState.page`): Welcome → API key (open `fatebook.io/api-setup`, paste, Connect via `ApiKeyConnector`, auto-advances on success) → Notifications opt-in (switch + time picker + permission request; "Skip for now" / "Finish"). Finishing writes `onboarding_complete` and, if opted in, the reminder prefs + schedule. Shortcut/share intents that arrive keyless are honoured after onboarding.
-- **Settings screen**: API key input (obscured), validation against real API, "Get key" link, master notifications switch + notification time picker (clock dialog, shared `ReminderTimeDialog`) + three per-kind toggles (daily reminder / ready to resolve / resolving soon), Android 13+ notification permission request (shared `rememberNotificationPermissionRequester`), inline privacy summary + "Privacy Policy" link (GitHub Pages at `japancolorado.github.io/FatebookApp/privacy-policy`)
-- **Question feed**: Masthead (wordmark, date, due/open counts) over ruled rows, no cards. Text filter tabs (Open / Due with count / Soon [due in ≤7 days, `FeedFilter.RESOLVING_SOON_DAYS`] / Resolved), tag menu in the masthead, pull-to-refresh, collapsible search (matches title, notes, tags, MC option text **and comments** — comments come from `CommentDao.observeSearchIndex()`, only observed while a query is active; pure predicate in `QuestionSearch`), sort menu in the masthead (by resolve date / newest created, persisted in DataStore), empty states, shimmer skeleton loading, cursor-based pagination with infinite scroll (pages cover the whole feed, so the next page is also requested while a filter's rows don't fill the screen or it has none yet; an error pauses it)
-- **Quick create**: Title field (auto-capitalized), date picker (default: tomorrow), probability slider drawn as a draggable ruler with quick-set values (10/25/50/75/90%) under their ticks, a plain-language gloss, and −1/+1 bit-of-evidence keys flanking the big percent readout (each tap is 1 bit of log-odds: + doubles the odds, − halves them; pure math in `BitsMath`, clamped to 1–99%; part of the shared `ProbabilitySlider`, so they also appear in the detail sheet's binary and per-option forecast updates), free-text tag chips (sent with createQuestion), and a **Templates** chip row (tap fills the form with title/probability/tags and `today + resolveOffsetDays`; long-press deletes; bookmark icon in the TopAppBar saves the current form as a template), and one-tap resolve dates (tomorrow, 1 week, 1/3 months, 1 year). The form's fields are mirrored into the `SavedStateHandle` once touched, so a draft survives process death (as do the detail sheet's open question, edit fields and comment text, via `FeedViewModel`'s handle). Entry points: bottom-bar + button, ACTION_SEND share target (shared text prefills the title via the `create?prefill=` route arg + SavedStateHandle), and static launcher shortcuts ("New prediction", "Ready to resolve")
-- **Question detail & resolve**: Tapping any card opens a unified detail bottom sheet (title, dates, tags, notes, forecast, resolution, comments). Binary ready-to-resolve questions show YES/NO/Ambiguous buttons; active questions show ProbabilitySlider + "Update Forecast". Multiple-choice questions list options with per-option percentages. Active MC uses `OptionForecastEditor` (pure `OptionForecastMath`): ruled rows, each with its own slim `ProbabilityRuler` and ±1 bit keys, editing whole-percent drafts held in `DetailSheetState.optionDrafts` (an unforecast option stays unset until touched; resolved options of a non-exclusive question show their outcome instead). Options move independently, and one "Update Forecasts" button submits `addForecast` per option whose whole percent changed. **Exclusive** questions close with a tally: what's left of 100% is shown as "Left for Other" (a real outcome, see MC resolution semantics); over 100% blocks the update and offers Balance (proportional scale-down to exactly 100%). Ready-to-resolve MC shows resolve-to-option buttons (+ Other/Ambiguous) or per-option YES/NO for non-exclusive questions. Ready-to-resolve questions also get "+1 week"/"+1 month" push-the-date quick actions (edit from today). A "Your forecasts" section (binary questions, ≥2 of your forecasts, selected by `SparklineMath.yourForecasts` using the inferred user id — local/unsynced forecasts always count as yours) draws a step `ForecastSparkline` from `createdAt` to `resolvedAt ?: now` with rows underneath; a separate "Forecast history" section lists everyone's forecasts on shared questions (>1 distinct forecaster). Action row provides Edit (pencil, hidden for QUANTITY), Delete (trash with confirmation dialog), Share (Android share intent), Open in Fatebook (external link). A three-way Visibility segmented control sits at the bottom of the sheet (Private / Unlisted / Public → `sharedPublicly` + `unlisted`, `Question.visibility`). Comment input is multiline (4 lines max). Edit mode replaces read-only fields with editable TextFields + DatePicker. Comments are persisted in Room's `CommentEntity` table, synced from the `getQuestions` list API.
-- **hideForecastsUntil**: Forecasts with a future `hideForecastsUntil` date show "Hidden" in the card and "Forecast hidden until [date]" in the detail sheet
-- **Notifications**: Three notification channels, all fired by a single daily tick at the user's chosen time (device timezone), each behind its own toggle in Settings (`UserPreferences.notificationToggles`). The tick is an `AlarmManager` alarm, not WorkManager, whose periodic work has no time-of-day concept: it drifts, and its `UPDATE` policy ignores a changed time. `ReminderAlarmReceiver` re-arms for the next occurrence on each firing and after reboot, app update, clock/timezone change, or an exact-alarm grant; `ensureArmed()` also runs at app start. Exact timing needs the user-granted `SCHEDULE_EXACT_ALARM` (off by default on Android 14+, Settings shows a link to it); without it the alarm falls back to a 10-minute `setWindow` that Doze can delay:
-  - *Daily Reminder* (`daily_reminder` channel): **Skipped on days a prediction was already made in-app** (`ReminderPolicy.predictedToday` reads `lastPredictionDateEpochMs`; website activity doesn't count). Tapping opens Create screen.
-  - *Ready to Resolve* (`ready_to_resolve` channel): Per-question notifications (capped at 5, most-overdue first) grouped under a summary showing the total count. Binary questions carry YES/NO action buttons; every non-QUANTITY question carries a **+1 week** snooze action (`ACTION_SNOOZE` → `editQuestion(resolveBy = today + 1 week)`). All handled by `ResolveActionReceiver` (goAsync + offline mutation queue — works with the app dead), which first checks `ReminderPolicy.actionStillApplies`: a tap on a notification whose question has since been resolved, pushed back or deleted only dismisses it. The repository retires a question's notification (and the summary with the last one) through `DueNotifications` whenever a question stops being due in-app; MC/QUANTITY notifications open the question's detail sheet via `EXTRA_QUESTION_ID`. Summary tap opens Feed with the "Ready to Resolve" filter.
-  - *Resolving Soon* (`resolving_soon` channel): One inbox-style digest of questions due in the next `ReminderPolicy.RESOLVING_SOON_DAYS` (3) days; tap opens Feed on the "Resolving soon" filter (`EXTRA_OPEN_SOON_FILTER`).
-  - Separate channels allow users to independently mute each in Android settings. Fixed IDs 1/2/3 for reminder/summary/digest; per-question IDs are stable hashes offset above 10000, and PendingIntent request codes are `1000 + hash*4 + action` (open/yes/no/snooze), clear of the fixed codes 0/1/2.
-- **Error handling**: `FeedError` sealed interface classifies errors: `Network` (IOException), `Auth` (HTTP 401/403 — shows "Settings" button instead of "Retry"), `RateLimited` (HTTP 429), and `Other`. `ErrorBanner` supports custom action labels via `actionLabel`/`onAction` params. Retry uses exponential backoff (1s-16s cap). HTTP logging is conditional — `Level.BASIC` in debug, `Level.NONE` in release (requires `buildConfig = true` in `build.gradle.kts`).
-- **Analytics screen**: The Record tab. Leads with the Brier score (with help popup), Forecasts and Streak (consecutive days with a forecast of yours, counted from yesterday until today's first forecast, so it only drops after a whole missed day). Below: calibration bar chart, "Score over time" monthly Brier line chart (last 12 months with data, dashed 0.5 always-50% reference), an 11-week × 7-day activity heatmap (24dp cells, clickable, shows per-day count in a card below), a "Brier by tag" breakdown (sorted best-first), and the full-history sync row. Uses ALL forecasts per question (stored in `ForecastEntity` table), not just the latest — matching the Fatebook website. **Scoring inputs** (`AnalyticsViewModel.buildScoringInputs`) mirror the website's `Question | QuestionOption` model: resolved BINARY questions plus each YES/NO-resolved MC option (scored over that option's forecasts, independent of parent state); AMBIGUOUS and QUANTITY are excluded. **Brier score** is a faithful port of Fatebook's algorithm (`BrierScoring`, ported from `Sage-Future/fatebook` `lib/_scoring.ts`): it is the **two-sided** Brier (`(f-t)² + ((1-f)-(1-t))²` = `2·(f-t)²`, so an always-50% forecaster scores 0.5, range 0–2) and is **per-item time-weighted** (each day from `createdAt`→`resolvedAt` contributes equally via a time-weighted average forecast; the overall score is the unweighted mean across scored items). This requires `resolvedAt` (offline resolves stamp `resolvedAtEpochMs = now`); rows cached before it existed fall back to `resolveBy`. **Calibration chart** pools individual forecasts and is **folded to 50–100%**: forecasts below 50% are converted to `1−p` for the complement event. Ten 5%-wide uniform bars (empty buckets render as gaps), bar height = actual hit rate, **opacity encodes count** (alpha 0.3→1.0, saturating at n=10), tap a bar's column for a tooltip with exact `n`, dashed perfect-calibration line. On first visit `AnalyticsViewModel` auto-triggers **Sync full history** (all pages into Room, progress shown); afterwards `refresh()` stays in full-history mode so stats cover everything. The heatmap window aligns to whole Mon–Sun weeks, anchored to the current week's Sunday.
-- **Question types**: BINARY fully supported incl. in-app creation. MULTIPLE_CHOICE: display, per-option forecasting, resolve-to-option/OTHER/AMBIGUOUS (exclusive) or per-option YES/NO (non-exclusive) — creation only on the website (API limitation). QUANTITY: read-only.
-- **Home-screen widget** (Glance): ready-to-resolve count (opens the filtered feed) + quick-create button; reads Room via a Hilt EntryPoint, refreshed on app open / after sync / daily tick.
-- **Offline-first reads + writes**: Room cache shows questions immediately on launch; every mutation (create, forecast, resolve, edit, delete, visibility, comment) applies to Room synchronously and is queued in `pending_mutations` for background sync. `OfflineBanner` ("You're offline. Changes will sync when you reconnect.") appears above the feed when `NetworkMonitor.isOnline` reports false. `SyncIssuesBanner` shows the count of mutations that exhausted retries; tapping "View" opens `SyncErrorsSheet` with per-row Retry/Discard.
-- **Theming**: Fixed Ledger palette in light and dark, following the system setting. `themes.xml` window background matches the paper colour to avoid a launch flash.
-- **Navigation gate**: `startDestination = if (hasApiKey) FEED else ONBOARDING` (sync read, no flash; users upgrading with a key never see onboarding). `hasApiKeyFlow` is observed so a key cleared at runtime drops back to onboarding. Settings remains the place to change an existing key (its back arrow is hidden when keyless).
-- **ProGuard/R8**: Release builds use minification, resource shrinking, and targeted keep rules. Release buildType falls back to the debug signing config when `keystore.properties` is absent; CI writes one from repo secrets.
-- **Rows**: overdue and due-today date lines use the accent colour (overdue adds a clock icon); resolved rows show an `OutcomeStamp` and the actual `resolvedAt` day (falling back to the deadline).
-- **Accessibility**: ProbabilitySlider has semantics for screen readers. `ForecastSparkline` carries a text description. Calibration and activity charts provide text summaries via `Modifier.semantics`. Feed empty state on Active filter shows "No predictions yet / Tap + to create your first prediction".
+- **Onboarding**: keyless launches start on a 3-page pager (Welcome → API key via `ApiKeyConnector` → notifications opt-in). Finishing writes `onboarding_complete`. Shortcut/share intents that arrive keyless are honoured after onboarding.
+- **Navigation gate**: `startDestination = if (hasApiKey) FEED else ONBOARDING` (sync read, no flash). `hasApiKeyFlow` is observed so a key cleared at runtime drops back to onboarding. A key validated in Settings doesn't navigate away: Settings is a tab.
+- **Feed**: filters Open / Due / Soon (due in ≤ `FeedFilter.RESOLVING_SOON_DAYS` = 7 days) / Resolved. Search also matches comments via `CommentDao.observeSearchIndex()`, observed only while a query is active (pure predicate in `QuestionSearch`). Pages cover the whole feed, so the next page is also requested while a filter's rows don't fill the screen or it has none yet; an error pauses paging. Refresh retries with exponential backoff (1s–16s).
+- **Errors**: `FeedError` = `Network` (IOException) / `Auth` (401/403, banner action opens Settings) / `RateLimited` (429) / `Other`.
+- **Probability input**: `ProbabilitySlider` is a draggable ruler with quick-set ticks and ±1-bit keys (each tap is 1 bit of log-odds, clamped to 1–99%, math in `BitsMath`); used by Create and the detail sheet.
+- **Process death**: Create's fields are mirrored into its `SavedStateHandle` once touched (an untouched form reopens with today's defaults); the detail sheet's open question, edit fields and comment draft live in `FeedViewModel`'s handle. Shared text reaches Create via the `create?prefill=` route arg.
+- **MC forecasting** (`OptionForecastEditor`, pure `OptionForecastMath`): whole-percent drafts per option in `DetailSheetState.optionDrafts`; an unforecast option stays unset until touched. "Update Forecasts" sends `addForecast` only for options whose whole percent changed. Exclusive questions show what's left of 100% as "Left for Other" (a real outcome); over 100% blocks the update and offers Balance (proportional scale-down).
+- **Your forecasts vs history**: the detail sheet's "Your forecasts" sparkline (binary, ≥2 of yours, `SparklineMath.yourForecasts`; local unsynced forecasts always count as yours) is separate from "Forecast history", which lists everyone's forecasts on questions with >1 forecaster.
+- **hideForecastsUntil**: a future date shows "Hidden" on the row and "Forecast hidden until [date]" in the sheet.
+- **Notifications**: three channels (`daily_reminder`, `ready_to_resolve`, `resolving_soon`), all fired by one daily tick at the user's time, each behind its own toggle (`UserPreferences.notificationToggles`). The tick is an `AlarmManager` alarm, not WorkManager, whose periodic work drifts and whose `UPDATE` policy ignores a changed time. `ReminderAlarmReceiver` re-arms on each firing and after reboot, app update, clock/timezone change or an exact-alarm grant; `ensureArmed()` also runs at app start. Exact timing needs the user-granted `SCHEDULE_EXACT_ALARM` (Settings links to it); without it the alarm falls back to a 10-minute `setWindow` that Doze can delay.
+  - *Daily reminder*: skipped on days a prediction was made in-app (`ReminderPolicy.predictedToday` reads `lastPredictionDateEpochMs`; website activity doesn't count).
+  - *Ready to resolve*: up to 5 per-question notifications (most overdue first) under a summary. Binary ones carry YES/NO; every non-QUANTITY one carries **+1 week** (`ACTION_SNOOZE`). `ResolveActionReceiver` handles them with `goAsync` through the offline queue (works with the app dead), after checking `ReminderPolicy.actionStillApplies`, so a stale notification only dismisses. The repository retires a question's notification (and the summary with the last one) through `DueNotifications` whenever it stops being due in-app.
+  - *Resolving soon*: one digest of questions due in the next `ReminderPolicy.RESOLVING_SOON_DAYS` (3) days.
+  - IDs: fixed 1/2/3 for reminder/summary/digest; per-question IDs are stable hashes above 10000; PendingIntent request codes are `1000 + hash*4 + action` (open/yes/no/snooze), clear of the fixed codes 0/1/2.
+- **Analytics (Record tab)**: uses all of your forecasts per question, not just the latest, matching the website. Scoring inputs (`AnalyticsViewModel.buildScoringInputs`) mirror the website's `Question | QuestionOption` model: resolved BINARY questions plus each YES/NO-resolved MC option (scored on that option's forecasts); AMBIGUOUS and QUANTITY are excluded. `BrierScoring` ports `Sage-Future/fatebook` `lib/_scoring.ts`: **two-sided** Brier (`2·(f-t)²`, always-50% scores 0.5, range 0–2), **time-weighted per item** over `createdAt`→`resolvedAt` (rows without `resolvedAt` fall back to `resolveBy`; offline resolves stamp now), then an unweighted mean across items. The calibration chart pools individual forecasts **folded to 50–100%** (p < 0.5 → 1−p for the complement), ten 5% buckets, opacity encodes count. Streak counts from yesterday until today's first forecast, so it only drops after a whole missed day. First visit auto-runs **Sync full history**, which switches `refresh()` into full-history mode (see Architecture).
+- **Widget** (Glance): ready-to-resolve count (opens the filtered feed) + quick create.
+- **Release build**: R8 minification + resource shrinking with keep rules in `app/proguard-rules.pro`. HTTP logging is `BASIC` in debug, `NONE` in release (needs `buildConfig = true`).

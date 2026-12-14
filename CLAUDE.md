@@ -56,7 +56,7 @@ Fatebook REST API → FatebookApi (Retrofit) → QuestionRepository → Room DB
 
 **Unit tests** (JUnit + MockK + Turbine + Truth): Cover domain models, `QuestionRepository`, all ViewModels, and `ApiKeyInterceptor`. Run on JVM, no emulator needed.
 
-**Screenshot tests** (Paparazzi): Render Compose UI to PNG on JVM using Android Studio's layoutlib. Golden images committed to `app/src/test/snapshots/images/`. Claude can read these PNGs to visually inspect the UI without a device.
+**Screenshot tests** (Paparazzi): Render Compose UI to PNG on JVM using Android Studio's layoutlib. Golden images committed to `app/src/test/snapshots/images/`. Claude can read these PNGs to visually inspect the UI without a device. The README's `docs/screenshots/*.png` are copies of seven goldens (feed `inAppShell`, detail `activeBinary` and `resolvedWithHistory`, create `withTemplates`, analytics `withData`, feed `resolvedFilter`, settings `withApiKey`): re-copy them after re-recording.
 
 **Gesture tests** (`app/src/androidTest`, needs a device, not in CI): `pixi run ./gradlew connectedDebugAndroidTest` drives swipe-to-resolve and the forecast ruler with real pointer input.
 

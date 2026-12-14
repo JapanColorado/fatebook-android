@@ -158,9 +158,7 @@ fun FatebookNavGraph(
             }
 
             composable(Routes.SETTINGS) {
-                // A validated key no longer bounces to the feed: Settings is a tab
-                // now, and the user may well carry on configuring.
-                SettingsScreen(onBack = null)
+                SettingsScreen()
             }
         }
     }

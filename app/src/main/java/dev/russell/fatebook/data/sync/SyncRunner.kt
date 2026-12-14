@@ -159,8 +159,8 @@ class SyncRunner @Inject constructor(
      * Make [call] and then take the mutation off the queue, as one step that
      * cancellation cannot split. WorkManager stops the worker when the network
      * drops or the system needs the slot; if that landed between the server
-     * accepting the request and the row being removed, the next run sent the
-     * same mutation again (a comment posted twice, a second "resolve" or
+     * accepting the request and the row being removed, the next run would send
+     * the same mutation again (a comment posted twice, a second "resolve" or
      * "delete" that the server rejects and that then shows as a sync issue).
      * The request itself is bounded by the HTTP client's timeouts.
      */

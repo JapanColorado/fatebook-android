@@ -90,7 +90,6 @@ dependencies {
 
     // Glance (home-screen widget)
     implementation(libs.glance.appwidget)
-    implementation(libs.glance.material3)
 
     // AndroidX
     implementation(libs.core.ktx)
@@ -135,9 +134,7 @@ dependencies {
     testImplementation(libs.turbine)
     testImplementation(libs.coroutines.test)
     testImplementation(libs.truth)
-    testImplementation(libs.hilt.android.testing)
     testImplementation(libs.okhttp.mockwebserver)
-    kspTest(libs.hilt.compiler)
 
     // Compose UI tests (instrumented)
     androidTestImplementation(libs.compose.ui.test.junit4)

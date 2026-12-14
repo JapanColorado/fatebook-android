@@ -93,9 +93,8 @@ class AnalyticsViewModel @Inject constructor(
         ::Pair,
     )
         // A refresh writes questions and forecasts in one transaction, but each
-        // table's flow then emits on its own, so every refresh ran the whole
-        // pipeline twice (the first time on new questions with old forecasts).
-        // Wait for the pair to settle and score once.
+        // table's flow then emits on its own, which would score twice (once on
+        // new questions with old forecasts). Wait for the pair to settle.
         .debounce(INPUT_SETTLE_MS)
         .map { (allQuestions, allForecasts) ->
             val forecastsByQuestion = allForecasts.groupBy { it.questionId }

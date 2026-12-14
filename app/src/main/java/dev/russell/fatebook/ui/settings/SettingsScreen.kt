@@ -18,13 +18,9 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
@@ -64,7 +60,6 @@ import dev.russell.fatebook.ui.theme.Ledger
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SettingsScreen(
-    onBack: (() -> Unit)?,
     viewModel: SettingsViewModel = hiltViewModel(),
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
@@ -83,7 +78,6 @@ fun SettingsScreen(
 
     SettingsScreenContent(
         state = state,
-        onBack = onBack,
         onApiKeyChanged = viewModel::setApiKey,
         onValidateAndSave = viewModel::validateAndSave,
         onNotificationsEnabledChanged = viewModel::setNotificationsEnabled,
@@ -106,7 +100,7 @@ fun SettingsScreen(
             }
         },
         onPrivacyPolicyClick = {
-            context.openUrl("https://japancolorado.github.io/FatebookApp/privacy-policy")
+            context.openUrl("https://japancolorado.github.io/fatebook-android/privacy-policy")
         },
     )
 }
@@ -115,7 +109,6 @@ fun SettingsScreen(
 @Composable
 fun SettingsScreenContent(
     state: SettingsUiState,
-    onBack: (() -> Unit)? = null,
     onApiKeyChanged: (String) -> Unit = {},
     onValidateAndSave: () -> Unit = {},
     onNotificationsEnabledChanged: (Boolean) -> Unit = {},
@@ -133,7 +126,7 @@ fun SettingsScreenContent(
                 .fillMaxSize()
                 .padding(padding),
         ) {
-            SettingsMasthead(onBack = onBack)
+            SettingsMasthead()
 
             Column(
                 modifier = Modifier
@@ -276,7 +269,7 @@ fun SettingsScreenContent(
 
 /** Same front-page treatment as the feed, so the two tabs read as one publication. */
 @Composable
-private fun SettingsMasthead(onBack: (() -> Unit)?) {
+private fun SettingsMasthead() {
     Column(modifier = Modifier.padding(horizontal = LedgerMargin)) {
         Row(
             modifier = Modifier
@@ -285,11 +278,6 @@ private fun SettingsMasthead(onBack: (() -> Unit)?) {
                 .padding(top = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            if (onBack != null) {
-                IconButton(onClick = onBack) {
-                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
-                }
-            }
             Text(
                 text = "Settings",
                 style = MaterialTheme.typography.headlineLarge,

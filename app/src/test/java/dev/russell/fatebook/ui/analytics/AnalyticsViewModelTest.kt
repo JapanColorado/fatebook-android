@@ -88,7 +88,7 @@ class AnalyticsViewModelTest {
     @Test
     fun `brier score uses the two-sided fatebook formula`() {
         // 0.8 held the whole window, resolved YES -> two-sided brier = 0.08
-        // (the old one-sided value was 0.04 — half of this).
+        // (one-sided would be 0.04).
         val questions = listOf(resolvedQuestion("q1", Resolution.YES))
         val forecasts = mapOf("q1" to listOf(forecast("q1", 0.8)))
         val score = AnalyticsViewModel.computeBrierScore(scoringItems(questions, forecasts))
@@ -630,7 +630,7 @@ class AnalyticsViewModelTest {
         advanceUntilIdle()
 
         // AnalyticsViewModel observes the existing cache; it must NOT trigger
-        // a full network paginate-all on construction (was a major source of jank).
+        // a full network paginate-all on construction.
         coVerify(exactly = 0) { repository.loadAllQuestions() }
     }
 

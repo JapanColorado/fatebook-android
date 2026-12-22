@@ -42,7 +42,7 @@ An unofficial Android client for [Fatebook](https://fatebook.io), the prediction
 ### Prerequisites
 
 - [pixi](https://pixi.sh) package manager
-- Android SDK at `~/Android/Sdk`
+- Android SDK at `~/.android/sdk`
 - Android phone with USB debugging enabled
 
 ### Build & Install

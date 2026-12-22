@@ -6,7 +6,7 @@ Fatebook (`dev.russell.fatebook`): an unofficial personal Android client for [fa
 
 All builds go through pixi (it provides the JDK; the system only has a JRE, so a bare `./gradlew` fails). Tasks and descriptions are in `pixi.toml`: `build`/`install`/`run` (release) and their `-debug` variants (appId `dev.russell.fatebook.debug`), `test`, `test-screenshot-record`/`-verify`, `lint`, `check` (what CI runs), `logs`. For anything else: `pixi run ./gradlew <task>`.
 
-Release builds are signed from a gitignored `keystore.properties` (`storeFile`, `storePassword`, `keyAlias`, `keyPassword`) if present, else with the debug key; CI writes one from repo secrets. Releases are tagged `v<versionName>`; the release/versioning rules are in `~/Projects/Android-Apps/CLAUDE.md`.
+Release builds are signed from a gitignored `keystore.properties` (`storeFile`, `storePassword`, `keyAlias`, `keyPassword`) if present, else with the debug key; CI writes one from repo secrets. Releases are tagged `v<versionName>`; the release/versioning rules are in `~/Code/android/CLAUDE.md`.
 
 `app/src/debug/res/xml/shortcuts.xml` duplicates the main shortcuts with the `.debug` targetPackage; keep the two in sync.
 
